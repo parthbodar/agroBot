@@ -1,9 +1,16 @@
+import "dotenv/config";
 import express from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
 import JSZip from "jszip";
 import { fileURLToPath } from "url";
+import {
+  analyzeCropImagesServer,
+  sendMessageServer,
+  generateImageServer,
+  summarizeTextServer,
+} from "./server/gemini.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,7 +30,7 @@ const INCLUDED_ROOT_FILES = [
   ".gitignore",
 ];
 
-const INCLUDED_DIRS = ["src", "public", "android-setup", "ios-setup", ".github"];
+const INCLUDED_DIRS = ["src", "server", "public", "android-setup", "ios-setup", ".github"];
 
 function addDirectoryToZip(zip: JSZip, dirPath: string, zipBasePath: string) {
   if (!fs.existsSync(dirPath)) return;
@@ -85,11 +92,92 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "25mb" }));
 
   // API routes
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok" });
+  });
+
+  // Server-side Gemini API endpoints
+  app.post("/api/gemini/chat", async (req, res) => {
+    try {
+      const { history, message, imagesData, userProfile } = req.body ?? {};
+      if (typeof message !== "string" && (!Array.isArray(imagesData) || imagesData.length === 0)) {
+        res.status(400).json({ error: "A text message or at least one image is required." });
+        return;
+      }
+      const text = await sendMessageServer(
+        Array.isArray(history) ? history : [],
+        typeof message === "string" ? message : "",
+        Array.isArray(imagesData) ? imagesData : undefined,
+        userProfile && typeof userProfile === "object" ? userProfile : undefined
+      );
+      res.json({ text });
+    } catch (error: any) {
+      console.error("Server Gemini chat error:", error);
+      const status = typeof error?.status === "number" && error.status >= 400 && error.status < 600 ? error.status : 500;
+      res.status(status).json({
+        error: error?.message || "Failed to generate a response from Gemini.",
+      });
+    }
+  });
+
+  app.post("/api/gemini/analyze-crop-images", async (req, res) => {
+    try {
+      const { imagesData, userProfile } = req.body ?? {};
+      if (!Array.isArray(imagesData) || imagesData.length === 0) {
+        res.status(400).json({ error: "At least one crop image is required for analysis." });
+        return;
+      }
+      const result = await analyzeCropImagesServer(
+        imagesData,
+        userProfile && typeof userProfile === "object" ? userProfile : undefined
+      );
+      res.json(result);
+    } catch (error: any) {
+      console.error("Server Gemini crop image analysis error:", error);
+      const status = typeof error?.status === "number" && error.status >= 400 && error.status < 600 ? error.status : 500;
+      res.status(status).json({
+        error: error?.message || "Failed to analyze crop images.",
+      });
+    }
+  });
+
+  app.post("/api/gemini/generate-image", async (req, res) => {
+    try {
+      const { text } = req.body ?? {};
+      if (typeof text !== "string" || !text.trim()) {
+        res.status(400).json({ error: "A text description is required to generate an image." });
+        return;
+      }
+      const imageUrl = await generateImageServer(text.slice(0, 2000));
+      res.json({ imageUrl });
+    } catch (error: any) {
+      console.error("Server Imagen generation error:", error);
+      const status = typeof error?.status === "number" && error.status >= 400 && error.status < 600 ? error.status : 500;
+      res.status(status).json({
+        error: error?.message || "Failed to generate botanical illustration.",
+      });
+    }
+  });
+
+  app.post("/api/gemini/summarize", async (req, res) => {
+    try {
+      const { text } = req.body ?? {};
+      if (typeof text !== "string" || !text.trim()) {
+        res.status(400).json({ error: "Text content is required for summarization." });
+        return;
+      }
+      const summary = await summarizeTextServer(text.slice(0, 20000));
+      res.json({ summary });
+    } catch (error: any) {
+      console.error("Server Gemini summarization error:", error);
+      const status = typeof error?.status === "number" && error.status >= 400 && error.status < 600 ? error.status : 500;
+      res.status(status).json({
+        error: error?.message || "Failed to summarize text.",
+      });
+    }
   });
 
   // Download full AgroBot Android + iOS + GitHub Actions source code as a single ZIP
