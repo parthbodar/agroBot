@@ -48,15 +48,15 @@ type ModalTab = 'android' | 'ios' | 'github';
 
 const STORAGE_KEY = 'agrobot_github_repo';
 
-const ANDROID_COMMANDS = `npm install
-npm install @capacitor/core @capacitor/cli @capacitor/android
+const ANDROID_COMMANDS = `npm install --legacy-peer-deps
+npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 npm run build
 npx cap add android
 npx cap sync android
 cd android && ./gradlew assembleDebug`;
 
-const IOS_COMMANDS = `npm install
-npm install @capacitor/core @capacitor/cli @capacitor/ios
+const IOS_COMMANDS = `npm install --legacy-peer-deps
+npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7
 npm run build
 npx cap add ios
 npx cap sync ios

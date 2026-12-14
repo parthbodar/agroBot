@@ -8,6 +8,29 @@ export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   return {
     plugins: [
+      {
+        name: 'disable-hmr-websocket-client',
+        apply: 'serve',
+        enforce: 'post',
+        transform(code, id) {
+          if (id.endsWith('/vite/dist/client/client.mjs')) {
+            return code
+              .replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* HMR WebSocket connection disabled */'
+              )
+              .replace(
+                'throw new Error("send was called before connect");',
+                'return;'
+              )
+              .replace(
+                'throw new Error("invoke was called before connect");',
+                'return;'
+              );
+          }
+          return null;
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({
@@ -86,7 +109,7 @@ export default defineConfig(({mode}) => {
       }),
     ],
     define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
+      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY || ''),
     },
     resolve: {
       alias: {
@@ -108,6 +131,7 @@ export default defineConfig(({mode}) => {
     },
     server: {
       hmr: false,
+      ws: false,
       watch: null,
     },
   };

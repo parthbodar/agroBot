@@ -8,8 +8,8 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-npm install
-npm install @capacitor/core @capacitor/cli @capacitor/ios
+npm install --legacy-peer-deps
+npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7
 npm run build
 
 if [ ! -d "ios" ]; then

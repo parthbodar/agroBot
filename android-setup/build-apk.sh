@@ -2,8 +2,8 @@
 set -euo pipefail
 
 echo "==> Installing project and Capacitor Android dependencies..."
-npm install
-npm install @capacitor/core @capacitor/cli @capacitor/android
+npm install --legacy-peer-deps
+npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 
 echo "==> Building production web bundle..."
 npm run build
