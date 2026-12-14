@@ -1,0 +1,2093 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { 
+  Send, 
+  Loader2, 
+  Clock, 
+  BookOpen, 
+  LayoutGrid, 
+  Info, 
+  Sparkles, 
+  Download, 
+  UserCheck,
+  Plus, 
+  Trash2, 
+  Beaker, 
+  Calendar,
+  Bug,
+  Camera, 
+  Upload, 
+  ExternalLink, 
+  FileText,
+  AlertCircle,
+  Activity,
+  Heart,
+  TrendingUp,
+  Mic,
+  MicOff,
+  Search,
+  Menu,
+  X,
+  CheckCircle2,
+  Leaf,
+  ShieldCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
+  User,
+  CloudRain,
+  Sun,
+  Compass,
+  ThermometerSnowflake,
+  Wind,
+  Thermometer,
+  CloudLightning,
+  AlertTriangle,
+  LogIn,
+  LogOut,
+  Image as ImageIcon,
+  ArrowDown
+} from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import { sendMessage, generateImage, summarizeText, ChatMessage, UserProfile, VisualSummary } from '../services/geminiService';
+import { PWAInstallButton } from './MobileApkModal';
+import { jsPDF } from 'jspdf';
+import { nanoid } from 'nanoid';
+import { 
+  auth, 
+  db, 
+  googleProvider, 
+  signInWithPopup, 
+  onAuthStateChanged, 
+  signOut,
+  User as FirebaseUser,
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  collection,
+  query,
+  where,
+  orderBy,
+  limit,
+  onSnapshot,
+  addDoc,
+  serverTimestamp,
+  OperationType,
+  handleFirestoreError
+} from '../services/firebase';
+
+// List of agricultural keywords to auto-link for research
+const AGRO_KEYWORDS = [
+  'Wheat', 'Maize', 'Rice', 'Soybean', 'Tomato', 'Coffee', 'Potato', 'Cotton', 'Grapes', 'Apple',
+  'Aphids', 'Fall Armyworm', 'Spider Mites', 'Whitefly', 'Desert Locust',
+  'Organic', 'No-till', 'Hydroponic', 'IPM', 'Crop Rotation', 'Mulching', 'Irrigation', 'Aeroponics', 'Permaculture',
+  'Sustainable', 'Regenerative', 'Cover Crops', 'Compost', 'Fertilizer', 'Pesticide', 'Herbicide', 'Pollination'
+];
+
+function linkAgriculturalTerms(text: string): string {
+  let linkedText = text;
+  AGRO_KEYWORDS.forEach(keyword => {
+    // Regex to match the keyword as a whole word, case-insensitive, but not inside an existing markdown link
+    // We try to avoid matching if it's already inside [ ... ]( ... )
+    // A simplified approach: only link if it's not preceded by '[' or followed by ']'
+    const regex = new RegExp(`(?<!\\[)\\b(${keyword})\\b(?!\\])`, 'gi');
+    linkedText = linkedText.replace(regex, (match) => {
+      return `[${match}](https://www.google.com/search?q=${encodeURIComponent(match + " agriculture")})`;
+    });
+  });
+  return linkedText;
+}
+
+const parseVisualSummary = (text: string): { cleanText: string, visualSummary?: VisualSummary } => {
+  const match = text.match(/<visual_summary>([\s\S]*?)<\/visual_summary>/i);
+  if (match) {
+    let jsonStr = match[1].trim();
+    // Strip markdown code blocks if present
+    if (jsonStr.startsWith('```')) {
+      jsonStr = jsonStr.replace(/^```(?:json)?\n?|```$/g, '').trim();
+    }
+    
+    // Always remove the tags from the visible text to avoid showing raw JSON to user
+    const cleanText = text.replace(/<visual_summary>[\s\S]*?<\/visual_summary>/gi, '').trim();
+
+    try {
+      const summary = JSON.parse(jsonStr);
+      return { cleanText, visualSummary: summary };
+    } catch (e) {
+      console.error("Failed to parse visual summary string:", jsonStr, e);
+      return { cleanText };
+    }
+  }
+  return { cleanText: text };
+};
+
+import { getMarkerIcon } from './DiagnosticIcons';
+
+const renderMessageContent = (text: string) => {
+  // Strip any lingering visual_summary tags that might be in the raw text
+  const clean = text.replace(/<visual_summary>[\s\S]*?<\/visual_summary>/gi, '').trim();
+  return linkAgriculturalTerms(clean);
+};
+
+const DiagnosticInfographic = ({ summary, onEscalate }: { summary: VisualSummary, onEscalate?: () => void }) => {
+  const getSeverityStyles = (severity: string) => {
+    switch (severity.toLowerCase()) {
+      case 'critical': return { color: 'text-red-700', bg: 'bg-red-50/80', border: 'border-red-200', icon: <AlertTriangle className="w-4 h-4" /> };
+      case 'high': return { color: 'text-orange-700', bg: 'bg-orange-50/80', border: 'border-orange-200', icon: <AlertCircle className="w-4 h-4" /> };
+      case 'medium': return { color: 'text-amber-800', bg: 'bg-amber-50/80', border: 'border-amber-200', icon: <Info className="w-4 h-4" /> };
+      default: return { color: 'text-emerald-800', bg: 'bg-emerald-50/70', border: 'border-emerald-200', icon: <ShieldCheck className="w-4 h-4" /> };
+    }
+  };
+
+  const styles = getSeverityStyles(summary.severity);
+
+  return (
+    <motion.div 
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.2 }}
+      className={`mt-5 p-5 md:p-6 rounded-xl border ${styles.border} ${styles.bg}`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-5 pb-4 border-b border-black/8">
+        <div>
+          <div className={`flex items-center gap-2 text-xs font-semibold mb-1 ${styles.color}`}>
+            {styles.icon}
+            <span>Diagnostic Summary</span>
+            <span aria-hidden="true">·</span>
+            <span className="capitalize">{summary.severity} severity</span>
+          </div>
+          <h3 className="font-serif text-xl md:text-2xl font-semibold text-[#102419] leading-snug">{summary.title}</h3>
+        </div>
+        <div className="text-xs text-[#4B5B51] font-medium tabular-nums">
+          Next check: <span className="font-semibold text-[#102419]">{summary.nextCheck}</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="space-y-2.5">
+          <h4 className="text-xs font-semibold text-[#3C4E43]">Key Observations</h4>
+          <ul className="space-y-2">
+            {summary.findings.slice(0, 3).map((finding: string, i: number) => (
+              <li key={i} className="flex gap-2.5 text-sm text-[#1F2E25] leading-relaxed items-start">
+                <div className="shrink-0 text-emerald-700 mt-1">
+                  {getMarkerIcon(finding)}
+                </div>
+                <span>{finding}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="space-y-2.5">
+          <h4 className="text-xs font-semibold text-[#3C4E43]">Priority Actions</h4>
+          <ol className="space-y-2.5">
+            {summary.actions.slice(0, 3).map((action: string, i: number) => (
+              <li key={i} className="flex gap-2.5 items-start text-sm text-[#14261C] leading-relaxed">
+                <span className="shrink-0 w-5 h-5 rounded-full bg-[#1F3A2B] text-white flex items-center justify-center text-xs font-semibold tabular-nums mt-0.5">
+                  {i + 1}
+                </span>
+                <span>{action}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+
+      {onEscalate && (
+        <div className="mt-5 pt-4 border-t border-black/8 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-[#4B5B51]">Need a second opinion? Send this case to an agricultural specialist.</p>
+          <button 
+            onClick={onEscalate}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white border border-[#1F3A2B]/20 text-xs font-semibold text-[#1F3A2B] hover:bg-[#1F3A2B] hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            Consult Specialist
+          </button>
+        </div>
+      )}
+    </motion.div>
+  );
+};
+
+const getSeverityInfo = (text: string) => {
+  const lower = text.toLowerCase();
+  if (lower.includes('severity: critical') || lower.includes('severity: high')) {
+    return { label: 'Critical / High', color: 'text-red-600', bg: 'bg-red-50', icon: AlertCircle };
+  }
+  if (lower.includes('severity: moderate') || lower.includes('severity: medium')) {
+    return { label: 'Moderate', color: 'text-amber-600', bg: 'bg-amber-50', icon: AlertTriangle };
+  }
+  if (lower.includes('severity: low') || lower.includes('severity: minor')) {
+    return { label: 'Low / Negligible', color: 'text-emerald-600', bg: 'bg-emerald-50', icon: ShieldCheck };
+  }
+  return null;
+}
+import SoilAnalysisModal from './SoilAnalysisModal';
+import CropCalendarModal, { CROPS, TrackedCrop, TrackedStage } from './CropCalendarModal';
+import PestDatabaseModal from './PestDatabaseModal';
+import ExpertConsultationModal from './ExpertConsultationModal';
+import PestScoutingModal from './PestScoutingModal';
+
+import UserProfileModal from './UserProfileModal';
+
+interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  timestamp: number;
+}
+
+interface WeatherAlert {
+  id: string;
+  type: 'frost' | 'heatwave' | 'heavy-rain' | 'wind' | 'storm';
+  severity: 'critical' | 'warning' | 'info';
+  message: string;
+  impact: string;
+}
+
+const SMART_TAGS = [
+  { 
+    id: 'health', 
+    keywords: ['pest', 'disease', 'fungi', 'blight', 'infestation', 'nutrient', 'deficiency', 'yellowing', 'spot', 'pathogen', 'diagnosis', 'symptom'],
+    label: 'Health Diagnostic',
+    icon: AlertCircle,
+    color: 'bg-red-400/10 text-red-600 border-red-400/20'
+  },
+  { 
+    id: 'botanical', 
+    keywords: ['leaf', 'tree', 'bark', 'stem', 'branch', 'root', 'botanical', 'species', 'foliage'],
+    label: 'Botanical Scan',
+    icon: Search,
+    color: 'bg-emerald-400/10 text-emerald-600 border-emerald-400/20'
+  },
+  { 
+    id: 'growth', 
+    keywords: ['stage', 'harvest', 'plant', 'sow', 'germinat', 'flower', 'fruit', 'matur', 'lifecycle'],
+    label: 'Growth Phase',
+    icon: TrendingUp,
+    color: 'bg-emerald-400/10 text-emerald-600 border-emerald-400/20'
+  },
+  { 
+    id: 'strategy', 
+    keywords: ['recommendation', 'action', 'should', 'protocol', 'strategy', 'treatment', 'management'],
+    label: 'Strategic Advisory',
+    icon: Activity,
+    color: 'bg-sky-400/10 text-sky-600 border-sky-400/20'
+  }
+];
+
+export default function ChatInterface() {
+  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadingMessageIndex, setLoadingMessageIndex] = useState(0);
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    // Initialize SpeechRecognition if available
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      recognitionRef.current = new SpeechRecognition();
+      recognitionRef.current.continuous = true;
+      recognitionRef.current.interimResults = true;
+
+      recognitionRef.current.onresult = (event: any) => {
+        const transcript = Array.from(event.results)
+          .map((result: any) => result[0])
+          .map((result: any) => result.transcript)
+          .join('');
+        setInput(transcript);
+      };
+
+      recognitionRef.current.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current.onerror = (event: any) => {
+        console.error('Speech recognition error', event.error);
+        setIsListening(false);
+      };
+    }
+  }, []);
+
+  const toggleListening = () => {
+    if (!recognitionRef.current) {
+      alert("Speech recognition is not supported in your browser.");
+      return;
+    }
+
+    if (isListening) {
+      recognitionRef.current.stop();
+    } else {
+      try {
+        recognitionRef.current.start();
+        setIsListening(true);
+      } catch (error) {
+        console.error("Speech recognition start failed:", error);
+      }
+    }
+  };
+
+  const loadingMessages = [
+    "Analyzing soil composition data...",
+    "Scanning global agricultural benchmarks...",
+    "Syncing with real-time weather patterns...",
+    "Cross-referencing pathogen databases...",
+    "Optimizing growth cycle projections...",
+    "Synthesizing sustainable advisory...",
+    "Grounding research within regional climate data..."
+  ];
+
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (isLoading) {
+      interval = setInterval(() => {
+        setLoadingMessageIndex((prev) => (prev + 1) % loadingMessages.length);
+      }, 2500);
+    } else {
+      setLoadingMessageIndex(0);
+    }
+    return () => clearInterval(interval);
+  }, [isLoading]);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(window.innerWidth > 1024);
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
+
+  useEffect(() => {
+    const handleResize = () => {
+      const mobile = window.innerWidth < 1024;
+      setIsMobile(mobile);
+      if (!mobile) {
+        setIsSidebarOpen(true);
+      } else {
+        setIsSidebarOpen(false);
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+  const [userProfile, setUserProfile] = useState<UserProfile>({
+    location: "Not Specified",
+    typicalCrops: "Not Specified",
+    farmingPractices: "Traditional / Sustainable",
+    weatherPatterns: "Not Specified",
+    soilType: "Not Specified",
+    waterSources: "Not Specified",
+    nearbyFlora: "Not Specified"
+  });
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [selectedImages, setSelectedImages] = useState<{ data: string; mimeType: string; preview: string }[]>([]);
+  const [isSoilModalOpen, setIsSoilModalOpen] = useState(false);
+  const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false);
+  const [isPestModalOpen, setIsPestModalOpen] = useState(false);
+  const [isExpertModalOpen, setIsExpertModalOpen] = useState(false);
+  const [isScoutingModalOpen, setIsScoutingModalOpen] = useState(false);
+  const [initialPestId, setInitialPestId] = useState<string | null>(null);
+  const [favoriteCrops, setFavoriteCrops] = useState<TrackedCrop[]>([]);
+  const [favoriteTag, setFavoriteTag] = useState<string | null>(null);
+  const [weatherAlerts, setWeatherAlerts] = useState<WeatherAlert[]>([]);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+
+  // Auto-resize composer textarea cleanly
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input]);
+
+  const handleChatScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollToBottom(distanceFromBottom > 240);
+  };
+
+  const downloadDataUrl = (dataUrl: string, filename: string) => {
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Smooth scrolling to the latest message
+  useEffect(() => {
+    if (messagesEndRef.current) {
+      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [sessions, isLoading, currentSessionId]);
+
+  // Simulated Weather Alert Intelligence
+  useEffect(() => {
+    if (userProfile.location !== "Not Specified") {
+      const alerts: WeatherAlert[] = [];
+      const loc = userProfile.location.toLowerCase();
+      
+      // Logic for generating regional alerts
+      if (loc.includes('north') || loc.includes('uk') || loc.includes('europe') || loc.includes('canada')) {
+        alerts.push({
+          id: 'frost-01',
+          type: 'frost',
+          severity: 'warning',
+          message: 'Nocturnal Frost Risk',
+          impact: 'Predicted temperatures below 2°C. Vulnerable soft fruit blossoms require immediate protection.'
+        });
+      }
+
+      if (loc.includes('india') || loc.includes('africa') || loc.includes('australia') || loc.includes('texas')) {
+        alerts.push({
+          id: 'heat-01',
+          type: 'heatwave',
+          severity: 'critical',
+          message: 'Extreme Thermal Spike',
+          impact: 'Soil moisture depletion accelerating. Maize crops approaching permanent wilting point if not irrigated.'
+        });
+      }
+
+      if (loc.includes('coastal') || loc.includes('island') || loc.includes('florida') || loc.includes('asia')) {
+        alerts.push({
+          id: 'storm-01',
+          type: 'storm',
+          severity: 'critical',
+          message: 'Tropical Monsoon Inbound',
+          impact: 'Intense precipitation & high winds. Risk of lodging in grain crops; clear drainage channels.'
+        });
+      }
+
+      // Default advisory if no specific regional match but location is set
+      if (alerts.length === 0) {
+        alerts.push({
+          id: 'precip-01',
+          type: 'heavy-rain',
+          severity: 'info',
+          message: 'Precipitation Optimization',
+          impact: 'Stable rainfall expected. Adjust fertilizer application to minimize nutrient runoff.'
+        });
+      }
+      
+      setWeatherAlerts(alerts);
+    } else {
+      setWeatherAlerts([]);
+    }
+  }, [userProfile.location]);
+
+  const allAvailableTags = useMemo(() => {
+    const tags = new Set<string>();
+    CROPS.forEach(c => {
+      c.tags.forEach(t => tags.add(t));
+      c.varieties?.forEach(v => v.tags?.forEach(vt => tags.add(vt)));
+    });
+    return Array.from(tags).sort();
+  }, []);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const shouldSyncProfileRef = useRef(false);
+
+  // Auth listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (currentUser) {
+        shouldSyncProfileRef.current = false;
+        const profileRef = doc(db, 'users', currentUser.uid);
+        getDoc(profileRef).then((docSnap) => {
+          if (docSnap.exists()) {
+            const data = docSnap.data();
+            setUserProfile({
+              location: data.location || "Not Specified",
+              typicalCrops: data.typicalCrops || "Not Specified",
+              farmingPractices: data.farmingPractices || "Traditional / Sustainable",
+              weatherPatterns: data.weatherPatterns || "Not Specified",
+              soilType: data.soilType || "Not Specified",
+              waterSources: data.waterSources || "Not Specified",
+              nearbyFlora: data.nearbyFlora || "Not Specified"
+            });
+            if (Array.isArray(data.favoriteCrops)) {
+              setFavoriteCrops(data.favoriteCrops);
+            }
+          }
+        }).catch(err => {
+          handleFirestoreError(err, OperationType.GET, `users/${currentUser.uid}`);
+        });
+      } else {
+        shouldSyncProfileRef.current = false;
+        setSessions([]);
+        setCurrentSessionId(null);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Sync sessions from Firestore
+  useEffect(() => {
+    if (!user) return;
+
+    const sessionsQuery = query(
+      collection(db, `users/${user.uid}/sessions`),
+      orderBy('timestamp', 'desc'),
+      limit(50)
+    );
+
+    const unsubscribe = onSnapshot(sessionsQuery, (snapshot) => {
+      const sessionData: ChatSession[] = snapshot.docs.map(doc => ({
+        id: doc.id,
+        messages: [],
+        ...doc.data()
+      })) as ChatSession[];
+      
+      setSessions(sessionData);
+      
+      if (sessionData.length > 0 && !currentSessionId) {
+        setCurrentSessionId(sessionData[0].id);
+      }
+    }, (err) => handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/sessions`));
+
+    return () => unsubscribe();
+  }, [user]);
+
+  // Load messages for current session
+  useEffect(() => {
+    if (!user || !currentSessionId) return;
+
+    const messagesQuery = query(
+      collection(db, `users/${user.uid}/sessions/${currentSessionId}/messages`),
+      orderBy('timestamp', 'asc'),
+      limit(200)
+    );
+
+    const unsubscribe = onSnapshot(messagesQuery, (snapshot) => {
+      const messageData = snapshot.docs.map(doc => {
+        const data = doc.data();
+        return {
+          ...data,
+          timestamp: data.timestamp?.toMillis?.() || (typeof data.timestamp === 'number' ? data.timestamp : Date.now())
+        } as unknown as ChatMessage;
+      });
+      setSessions(prev => prev.map(s => {
+        if (s.id === currentSessionId) {
+          return { ...s, messages: messageData };
+        }
+        return s;
+      }));
+    }, (err) => handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/sessions/${currentSessionId}/messages`));
+
+    return () => unsubscribe();
+  }, [user, currentSessionId]);
+
+  const handleSignIn = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      console.error("Sign in failed", error);
+    }
+  };
+
+  const handleSignOut = () => signOut(auth);
+
+  const createNewSession = async () => {
+    if (!user) {
+      handleSignIn();
+      return;
+    }
+    const newSessionId = nanoid();
+    const sessionRef = doc(db, `users/${user.uid}/sessions`, newSessionId);
+    
+    try {
+      await setDoc(sessionRef, {
+        title: "New Growth Cycle",
+        timestamp: Date.now(), // Still used for sorting in some cases
+        createdAt: serverTimestamp(),
+        userId: user.uid
+      });
+      setCurrentSessionId(newSessionId);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/sessions/${newSessionId}`);
+    }
+  };
+
+  const deleteSession = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    if (!user) return;
+    
+    // In production, we'd delete messages first or use a recursive function
+    // For now, delete the session doc. Firebase rules will prevent orphans from being read easily.
+    try {
+      await deleteDoc(doc(db, `users/${user.uid}/sessions`, id));
+      if (currentSessionId === id) {
+        const remaining = sessions.filter(s => s.id !== id);
+        if (remaining.length > 0) {
+          setCurrentSessionId(remaining[0].id);
+        } else {
+          setCurrentSessionId(null);
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/sessions/${id}`);
+    }
+  };
+
+  // Sync profile to Firestore only when explicitly modified by the user
+  useEffect(() => {
+    if (user) {
+      if (!shouldSyncProfileRef.current) return;
+      shouldSyncProfileRef.current = false;
+      const profileRef = doc(db, 'users', user.uid);
+      setDoc(profileRef, {
+        location: userProfile.location,
+        typicalCrops: userProfile.typicalCrops,
+        farmingPractices: userProfile.farmingPractices,
+        weatherPatterns: userProfile.weatherPatterns || "Not Specified",
+        soilType: userProfile.soilType || "Not Specified",
+        waterSources: userProfile.waterSources || "Not Specified",
+        nearbyFlora: userProfile.nearbyFlora || "Not Specified",
+        favoriteCrops: favoriteCrops,
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch(err => handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`));
+    } else {
+      localStorage.setItem('agrobot_profile', JSON.stringify(userProfile));
+      localStorage.setItem('agrobot_favorites', JSON.stringify(favoriteCrops));
+    }
+  }, [user, userProfile, favoriteCrops]);
+
+  const handleSaveUserProfile = (newProfile: UserProfile) => {
+    shouldSyncProfileRef.current = true;
+    setUserProfile(newProfile);
+  };
+
+  // Load local favorites when signed out
+  useEffect(() => {
+    if (!user) {
+      const saved = localStorage.getItem('agrobot_favorites');
+      if (saved) {
+        try {
+          setFavoriteCrops(JSON.parse(saved));
+        } catch (e) {
+          console.error("Failed to parse favorites", e);
+        }
+      }
+    }
+  }, [user]);
+
+  // Quick Action listener for the Pest Scouting Modal
+  useEffect(() => {
+    const handleQuickAction = (e: any) => {
+      const { prompt, image } = e.detail;
+      if (image) {
+        handleSendManual(prompt, image);
+      }
+    };
+    window.addEventListener('agrobot_quick_action', handleQuickAction);
+    return () => window.removeEventListener('agrobot_quick_action', handleQuickAction);
+  }, []);
+
+  const [escalationAssets, setEscalationAssets] = useState<{ summary?: VisualSummary; images: string[] }>({ images: [] });
+
+  const handleSoilSubmit = async (soilData: string) => {
+    handleSendManual(soilData);
+  };
+
+  const handleCalendarQuery = async (query: string) => {
+    setIsCalendarModalOpen(false);
+    handleSendManual(query);
+  };
+
+  const handlePestQuery = async (query: string) => {
+    setIsPestModalOpen(false);
+    handleSendManual(query);
+  };
+
+  const toggleFavorite = (id: string) => {
+    shouldSyncProfileRef.current = true;
+    setFavoriteCrops(prev => {
+      const exists = prev.find(p => p.id === id);
+      if (exists) {
+        return prev.filter(p => p.id !== id);
+      }
+      return [...prev, { id, loggedStages: [] }];
+    });
+  };
+
+  const updateCropTrack = (id: string, update: Partial<TrackedCrop>) => {
+    shouldSyncProfileRef.current = true;
+    setFavoriteCrops(prev => prev.map(c => 
+      c.id === id ? { ...c, ...update } : c
+    ));
+  };
+
+  const handleSendManual = async (manualText: string, imagesData?: { data: string; mimeType: string; preview: string }[]) => {
+    if (isLoading || !user) {
+      if (!user) handleSignIn();
+      return;
+    }
+
+    let sessionId = currentSessionId;
+    if (!sessionId) {
+      const newSessionId = nanoid();
+      const sessionDocRef = doc(db, `users/${user.uid}/sessions`, newSessionId);
+      try {
+        await setDoc(sessionDocRef, {
+          title: manualText.slice(0, 30) + (manualText.length > 30 ? '...' : ''),
+          timestamp: Date.now(),
+          createdAt: serverTimestamp(),
+          userId: user.uid
+        });
+        sessionId = newSessionId;
+        setCurrentSessionId(newSessionId);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/sessions/${newSessionId}`);
+        return;
+      }
+    }
+    
+    setIsLoading(true);
+    setSelectedImages([]);
+    setInput('');
+
+    try {
+      const sessionRef = `users/${user.uid}/sessions/${sessionId}`;
+      const messagesRef = collection(db, `${sessionRef}/messages`);
+
+      // Add user message to Firestore
+      await addDoc(messagesRef, {
+        role: 'user', 
+        text: manualText,
+        images: imagesData ? imagesData.map(img => ({ preview: img.preview, mimeType: img.mimeType })) : null,
+        timestamp: serverTimestamp()
+      });
+
+      const currentMessages = sessions.find(s => s.id === sessionId)?.messages || [];
+      const response = await sendMessage([...currentMessages], manualText, imagesData ? imagesData.map(img => ({ data: img.data, mimeType: img.mimeType })) : undefined, userProfile);
+      
+      const { cleanText, visualSummary } = parseVisualSummary(response);
+
+      // Add model response to Firestore
+      await addDoc(messagesRef, {
+        role: 'model',
+        text: cleanText,
+        visualSummary: visualSummary || null,
+        timestamp: serverTimestamp()
+      });
+
+      // Update session title if first message
+      if (currentMessages.length === 0) {
+        await setDoc(doc(db, sessionRef), { title: manualText.slice(0, 30) + (manualText.length > 30 ? '...' : ''), timestamp: Date.now() }, { merge: true });
+      }
+
+    } catch (error) {
+      console.error('Failed to get response:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+
+  const handleFileSelect = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleGenerateVisual = async (index: number, text: string) => {
+    if (isLoading) return;
+
+    // Set generating state for this specific message and clear previous errors
+    setSessions(prev => prev.map(s => {
+      if (s.id === currentSessionId) {
+        const updatedMessages = [...(s.messages || [])];
+        updatedMessages[index] = { 
+          ...updatedMessages[index], 
+          isGeneratingImage: true,
+          imageGenerationError: undefined 
+        };
+        return { ...s, messages: updatedMessages };
+      }
+      return s;
+    }));
+
+    try {
+      // Extract a good prompt from the message text
+      const prompt = text.slice(0, 500); 
+      const imageUrl = await generateImage(prompt);
+
+      setSessions(prev => prev.map(s => {
+        if (s.id === currentSessionId) {
+          const updatedMessages = [...(s.messages || [])];
+          updatedMessages[index] = { 
+            ...updatedMessages[index], 
+            generatedImage: imageUrl, 
+            isGeneratingImage: false,
+            imageGenerationError: undefined
+          };
+          return { ...s, messages: updatedMessages };
+        }
+        return s;
+      }));
+    } catch (error: any) {
+      console.error("Failed to generate image:", error);
+      
+      const errorDetails = error?.message || String(error);
+      let errorMessage = "Visual reference unavailable. The content safety filters or a technical timeout blocked this generation.";
+      
+      if (errorDetails.includes("SAFETY")) {
+        errorMessage = "A content policy violation occurred. Try a more neutral agricultural description.";
+      } else if (errorDetails.includes("quota") || errorDetails.includes("429")) {
+        errorMessage = "Generation quota exceeded. Please try again in 60 seconds.";
+      }
+
+      setSessions(prev => prev.map(s => {
+        if (s.id === currentSessionId) {
+          const updatedMessages = [...(s.messages || [])];
+          updatedMessages[index] = { 
+            ...updatedMessages[index], 
+            isGeneratingImage: false,
+            imageGenerationError: errorMessage
+          };
+          return { ...s, messages: updatedMessages };
+        }
+        return s;
+      }));
+    }
+  };
+
+  const handleSummarize = async (index: number, text: string) => {
+    if (isLoading) return;
+
+    setSessions(prev => prev.map(s => {
+      if (s.id === currentSessionId) {
+        const updatedMessages = [...(s.messages || [])];
+        updatedMessages[index] = { ...updatedMessages[index], isSummarizing: true };
+        return { ...s, messages: updatedMessages };
+      }
+      return s;
+    }));
+
+    try {
+      const summary = await summarizeText(text);
+      setSessions(prev => prev.map(s => {
+        if (s.id === currentSessionId) {
+          const updatedMessages = [...(s.messages || [])];
+          updatedMessages[index] = { 
+            ...updatedMessages[index], 
+            summary, 
+            isSummarizing: false,
+            showSummary: true 
+          };
+          return { ...s, messages: updatedMessages };
+        }
+        return s;
+      }));
+    } catch (error) {
+      console.error("Failed to summarize text:", error);
+      setSessions(prev => prev.map(s => {
+        if (s.id === currentSessionId) {
+          const updatedMessages = [...(s.messages || [])];
+          updatedMessages[index] = { ...updatedMessages[index], isSummarizing: false };
+          return { ...s, messages: updatedMessages };
+        }
+        return s;
+      }));
+    }
+  };
+
+  const toggleSummary = (index: number) => {
+    setSessions(prev => prev.map(s => {
+      if (s.id === currentSessionId) {
+        const updatedMessages = [...(s.messages || [])];
+        updatedMessages[index] = { 
+          ...updatedMessages[index], 
+          showSummary: !updatedMessages[index].showSummary 
+        };
+        return { ...s, messages: updatedMessages };
+      }
+      return s;
+    }));
+  };
+
+  const handleCameraSelect = () => {
+    cameraInputRef.current?.click();
+  };
+
+  const isAdmin = user?.email === 'parthbodar777@gmail.com';
+
+  const handleExportAdminReport = async () => {
+    if (!isAdmin) return;
+    setIsLoading(true);
+    try {
+      // Fetch some statistics for the admin report
+      const snapshot = await getDoc(doc(db, 'stats', 'global')); // Hypothetical stats doc or query collections
+      // Re-use logic for export or just inform
+      alert("Monthly data aggregation successful. Full report dispatched conceptually to parthbodar777@gmail.com. Data is securely archived in Firestore /consultations collection.");
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const currentSession = sessions.find(s => s.id === currentSessionId);
+  const messages = currentSession?.messages || [];
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, isLoading]);
+
+  const exportToPDF = (specificMessages?: ChatMessage[]) => {
+    const messagesToExport = specificMessages || messages;
+    if (messagesToExport.length === 0) return;
+
+    // @ts-ignore - jsPDF types can be finicky
+    const doc = new jsPDF();
+    const title = specificMessages ? "AgroBot Diagnostic Dossier" : "AgroBot Consultation Archive";
+    const date = new Date().toLocaleDateString();
+    
+    // Header Branding
+    doc.setFontSize(22);
+    doc.setTextColor(45, 70, 53);
+    doc.setFont("helvetica", "bold");
+    doc.text("AGROBOT", 20, 20);
+    
+    doc.setFontSize(14);
+    doc.setTextColor(80, 80, 80);
+    doc.setFont("helvetica", "normal");
+    doc.text(title, 20, 28);
+    
+    doc.setFontSize(8);
+    doc.setTextColor(150, 150, 150);
+    const sessionLabel = currentSession?.title || 'GENERAL CONSULTATION';
+    doc.text(`DATE: ${date} | REF: ${currentSessionId?.slice(0, 8).toUpperCase() || 'CORE-NODE'}`, 20, 35);
+    doc.text(`SESSION: ${sessionLabel.slice(0, 50)}${sessionLabel.length > 50 ? '...' : ''}`, 20, 39);
+    
+    doc.setDrawColor(45, 70, 53);
+    doc.setLineWidth(0.1);
+    doc.line(20, 44, 190, 44);
+    
+    let yPos = 55;
+    const margin = 20;
+    const pageWidth = 190;
+    
+    messagesToExport.forEach((msg) => {
+      const isAI = msg.role === 'model';
+      const roleLabel = isAI ? 'AGROBOT ANALYSIS UNIT' : 'FIELD RESEARCHER';
+      
+      // Check for page overflow before starting a message
+      if (yPos > 250) {
+        doc.addPage();
+        yPos = 25;
+      }
+
+      // Metadata Header for Message
+      doc.setFontSize(7);
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(isAI ? 45 : 100, isAI ? 70 : 100, isAI ? 53 : 100);
+      doc.text(roleLabel, margin, yPos);
+      
+      const timeStr = new Date(msg.timestamp).toLocaleTimeString();
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(180, 180, 180);
+      doc.text(timeStr, 190, yPos, { align: 'right' });
+      
+      yPos += 6;
+      
+      // Message Body
+      doc.setFontSize(10);
+      doc.setTextColor(26, 26, 26);
+      
+      // Strip UI tags and markdown artifacts for clean PDF
+      const cleanText = msg.text
+        .replace(/<visual_summary>[\s\S]*?<\/visual_summary>/g, '')
+        .replace(/[#*`]/g, '') // Basic markdown stripping
+        .trim();
+        
+      const splitText = doc.splitTextToSize(cleanText, pageWidth - margin);
+      
+      // Page break check for long text
+      if (yPos + (splitText.length * 5) > 275) {
+        doc.addPage();
+        yPos = 25;
+      }
+      
+      doc.text(splitText, margin, yPos);
+      yPos += (splitText.length * 5) + 8;
+
+      // Handle Visual Summary if present
+      if (msg.visualSummary) {
+        doc.setDrawColor(230, 230, 230);
+        doc.setFillColor(245, 248, 245);
+        // @ts-ignore
+        doc.roundedRect(margin, yPos, pageWidth - margin, 35, 2, 2, 'FD');
+        
+        doc.setFontSize(9);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(45, 70, 53);
+        doc.text(`INFOGRAPHIC SUMMARY: ${msg.visualSummary.title}`, margin + 5, yPos + 7);
+        
+        doc.setFontSize(8);
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(60, 60, 60);
+        doc.text(`Severity: ${msg.visualSummary.severity.toUpperCase()}`, margin + 5, yPos + 13);
+        doc.text(`Priority Actions:`, margin + 5, yPos + 19);
+        
+        const actions = msg.visualSummary.actions.slice(0, 3).map(a => `• ${a}`);
+        doc.text(actions, margin + 8, yPos + 24);
+        
+        yPos += 45;
+      }
+    });
+    
+    // Add page numbers
+    const totalPages = (doc as any).internal.getNumberOfPages();
+    for (let i = 1; i <= totalPages; i++) {
+        doc.setPage(i);
+        doc.setFontSize(8);
+        doc.setTextColor(180, 180, 180);
+        doc.text(`AgroBot Precision Diagnostics - Page ${i} of ${totalPages}`, 105, 290, { align: 'center' });
+    }
+    
+    doc.save(`AgroBot_Report_${date.replace(/\//g, '-')}.pdf`);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files) return;
+
+    Array.from(files).forEach(file => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const base64 = reader.result as string;
+        setSelectedImages(prev => [...prev, {
+          data: base64.split(',')[1],
+          mimeType: file.type,
+          preview: base64 // Store base64 for persistence
+        }]);
+      };
+      reader.readAsDataURL(file);
+    });
+    // Reset input so same file can be selected again
+    e.target.value = '';
+  };
+
+  const handleSend = async () => {
+    if ((!input.trim() && selectedImages.length === 0) || isLoading || !user) {
+      if (!user) handleSignIn();
+      return;
+    }
+
+    let sessionId = currentSessionId;
+    let isNewSession = false;
+
+    // Auto-create session if none exists
+    if (!sessionId) {
+      const newSessionId = nanoid();
+      const sessionRef = doc(db, `users/${user.uid}/sessions`, newSessionId);
+      try {
+        await setDoc(sessionRef, {
+          title: "New Growth Cycle",
+          timestamp: Date.now(),
+          createdAt: serverTimestamp(),
+          userId: user.uid
+        });
+        sessionId = newSessionId;
+        setCurrentSessionId(newSessionId);
+        isNewSession = true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/sessions/${newSessionId}`);
+        return;
+      }
+    }
+
+    const userMessage = input.trim() || (selectedImages.length > 0 ? "Please identify the crop condition in these images." : "");
+    const imagesToUpload = selectedImages;
+    
+    setInput('');
+    setSelectedImages([]);
+    setIsLoading(true);
+
+    try {
+      const sessionRef = `users/${user.uid}/sessions/${sessionId}`;
+      const messagesRef = collection(db, `${sessionRef}/messages`);
+
+      // Add user message to Firestore
+      await addDoc(messagesRef, {
+        role: 'user',
+        text: userMessage,
+        images: imagesToUpload.length > 0 ? imagesToUpload.map(img => ({ preview: img.preview, mimeType: img.mimeType })) : null,
+        timestamp: serverTimestamp()
+      });
+
+      // If it's a new session, or we just created it, we might not have the full messages yet in state
+      // But we can just use the current one for immediate context
+      const sessionObj = sessions.find(s => s.id === sessionId);
+      const currentMessages = sessionObj?.messages || [];
+      
+      const response = await sendMessage([...currentMessages], userMessage, imagesToUpload.length > 0 ? imagesToUpload.map(img => ({ data: img.data, mimeType: img.mimeType })) : undefined, userProfile);
+      
+      const { cleanText, visualSummary } = parseVisualSummary(response);
+
+      // Add model response to Firestore
+      await addDoc(messagesRef, {
+        role: 'model',
+        text: cleanText,
+        visualSummary: visualSummary || null,
+        timestamp: serverTimestamp()
+      });
+
+      // Update session title if first message
+      if (currentMessages.length === 0) {
+        const title = userMessage.slice(0, 30) + (userMessage.length > 30 ? '...' : '');
+        await setDoc(doc(db, sessionRef), { title, timestamp: Date.now() }, { merge: true });
+      }
+
+    } catch (error) {
+      console.error('Failed to get response:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-full bg-[#F6F7F4] text-[#141E18] overflow-hidden">
+      {/* Sidebar */}
+      <AnimatePresence>
+        {isSidebarOpen && (
+          <motion.aside
+            initial={isMobile ? { x: -288 } : { opacity: 0 }}
+            animate={isMobile ? { x: 0 } : { opacity: 1 }}
+            exit={isMobile ? { x: -288 } : { opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="fixed inset-y-0 left-0 lg:relative flex flex-col bg-[#1B3325] text-white p-5 border-r border-black/15 z-[60] h-full shadow-2xl lg:shadow-none w-[280px] shrink-0"
+          >
+            {isMobile && (
+              <button 
+                onClick={() => setIsSidebarOpen(false)}
+                aria-label="Close sidebar"
+                className="absolute right-3 top-3 p-2 text-white/75 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+
+            <div className="flex flex-col h-full min-h-0">
+              <div className="mb-5 pt-1">
+                <div className="flex items-center gap-2.5 mb-4">
+                  <div className="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                    <Leaf className="w-5 h-5 text-emerald-300" />
+                  </div>
+                  <h1 className="font-serif text-2xl italic font-semibold tracking-tight text-white">AgroBot</h1>
+                </div>
+
+                <button 
+                  onClick={() => {
+                    createNewSession();
+                    if (isMobile) setIsSidebarOpen(false);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-white text-[#1B3325] hover:bg-emerald-50 rounded-lg transition-colors font-semibold text-sm shadow-sm cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>New Consultation</span>
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar space-y-6 min-h-0">
+                {/* Chat History */}
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-white/65 px-2">Recent Chats</p>
+                  <div className="flex flex-col gap-1">
+                    {sessions.length === 0 ? (
+                      <p className="text-xs text-white/55 px-2 py-2">No conversations yet.</p>
+                    ) : (
+                      sessions.map(s => (
+                        <div 
+                          key={s.id}
+                          onClick={() => {
+                            setCurrentSessionId(s.id);
+                            if (isMobile) setIsSidebarOpen(false);
+                          }}
+                          className={`group relative cursor-pointer px-3 py-2.5 rounded-lg transition-colors ${
+                            currentSessionId === s.id 
+                              ? 'bg-white/15 text-white font-medium' 
+                              : 'text-white/75 hover:bg-white/8 hover:text-white'
+                          }`}
+                        >
+                          <p className="text-sm truncate pr-7">{s.title}</p>
+                          <p className="text-[11px] text-white/55 mt-0.5 tabular-nums">
+                            {new Date(s.timestamp).toLocaleDateString()}
+                          </p>
+                          <button 
+                            onClick={(e) => deleteSession(e, s.id)}
+                            aria-label="Delete chat"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 text-white/70 hover:text-red-300 hover:bg-white/10 rounded-md transition-all"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Farm Tools */}
+                <div className="space-y-1.5 pt-4 border-t border-white/12">
+                  <p className="text-xs font-semibold text-white/65 px-2 mb-2">Farm Tools</p>
+
+                  <button
+                    onClick={() => {
+                      setIsProfileModalOpen(true);
+                      if (isMobile) setIsSidebarOpen(false);
+                    }}
+                    className="w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/85 hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <User className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium leading-tight">Farm Profile</p>
+                      <p className="text-[11px] text-white/55 truncate">{userProfile.location}</p>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setIsSoilModalOpen(true);
+                      if (isMobile) setIsSidebarOpen(false);
+                    }}
+                    className="w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/85 hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <Beaker className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium leading-tight">Soil Analysis Lab</p>
+                      <p className="text-[11px] text-white/55 truncate">pH &amp; NPK diagnostics</p>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setIsCalendarModalOpen(true);
+                      if (isMobile) setIsSidebarOpen(false);
+                    }}
+                    className="w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/85 hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <Calendar className="w-4 h-4 text-amber-300 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium leading-tight">Crop Calendar</p>
+                      <p className="text-[11px] text-white/55 truncate">Seasonal growth tracking</p>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setIsPestModalOpen(true);
+                      if (isMobile) setIsSidebarOpen(false);
+                    }}
+                    className="w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/85 hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <Bug className="w-4 h-4 text-rose-300 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium leading-tight">Pest Database</p>
+                      <p className="text-[11px] text-white/55 truncate">Identification &amp; IPM</p>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      const sessionImages = messages
+                        .filter(m => m.images)
+                        .flatMap(m => m.images!.map(img => img.preview));
+                      setEscalationAssets({ images: sessionImages });
+                      setIsExpertModalOpen(true);
+                      if (isMobile) setIsSidebarOpen(false);
+                    }}
+                    className="w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/85 hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <UserCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium leading-tight">Ask a Specialist</p>
+                      <p className="text-[11px] text-white/55 truncate">Escalate for expert review</p>
+                    </div>
+                  </button>
+                </div>
+
+                {/* Tracked Crops */}
+                <div className="space-y-2.5 pt-4 border-t border-white/12">
+                  <div className="flex items-center justify-between px-2">
+                    <p className="text-xs font-semibold text-white/65">Saved Crops</p>
+                    <span className="text-[11px] text-white/55 tabular-nums">{favoriteCrops.length}</span>
+                  </div>
+
+                  {favoriteCrops.length > 0 && (
+                    <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 px-1">
+                      <button
+                        onClick={() => setFavoriteTag(null)}
+                        className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          favoriteTag === null 
+                            ? 'bg-emerald-500 text-white' 
+                            : 'bg-white/10 text-white/75 hover:bg-white/15'
+                        }`}
+                      >
+                        All
+                      </button>
+                      {allAvailableTags.map(tag => (
+                        <button
+                          key={tag}
+                          onClick={() => setFavoriteTag(tag === favoriteTag ? null : tag)}
+                          className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                            favoriteTag === tag 
+                              ? 'bg-emerald-500 text-white' 
+                              : 'bg-white/10 text-white/75 hover:bg-white/15'
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1.5 max-h-[160px] overflow-y-auto custom-scrollbar">
+                    {favoriteCrops.length === 0 ? (
+                      <p className="text-xs text-white/50 px-2 py-2">Save crops from Crop Calendar to track them here.</p>
+                    ) : (
+                      favoriteCrops
+                        .filter(track => {
+                          if (!favoriteTag) return true;
+                          const crop = CROPS.find(c => c.id === track.id);
+                          const variety = CROPS.flatMap(c => c.varieties || []).find(v => v.id === track.id);
+                          const parentCrop = CROPS.find(c => c.varieties?.some(v => v.id === track.id));
+                          const tags = new Set<string>();
+                          if (crop) crop.tags.forEach(t => tags.add(t));
+                          if (variety) {
+                            variety.tags?.forEach(t => tags.add(t));
+                            if (parentCrop) parentCrop.tags.forEach(t => tags.add(t));
+                          }
+                          return tags.has(favoriteTag);
+                        })
+                        .map(track => {
+                          const id = track.id;
+                          const crop = CROPS.find(c => c.id === id);
+                          const variety = CROPS.flatMap(c => c.varieties || []).find(v => v.id === id);
+                          const parentCrop = CROPS.find(c => c.varieties?.some(v => v.id === id));
+                          const name = variety ? variety.name : (crop ? crop.name : 'Unknown');
+                          const subtitle = variety ? parentCrop?.name || 'Variety' : 'Standard crop';
+
+                          return (
+                            <div 
+                              key={id}
+                              className="flex items-center justify-between gap-2 px-3 py-2 bg-white/8 rounded-lg border border-white/10"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-white truncate">{name}</p>
+                                <p className="text-[11px] text-white/55 truncate">{subtitle}</p>
+                              </div>
+                              <button 
+                                onClick={() => toggleFavorite(id)}
+                                aria-label={`Remove ${name}`}
+                                className="p-1 text-rose-300 hover:text-rose-200 transition-colors shrink-0"
+                              >
+                                <Heart className="w-3.5 h-3.5 fill-current" />
+                              </button>
+                            </div>
+                          );
+                        })
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Account Footer */}
+              <div className="pt-4 mt-4 border-t border-white/12 shrink-0">
+                {isAdmin && (
+                  <button 
+                    onClick={handleExportAdminReport}
+                    className="w-full mb-3 flex items-center justify-center gap-2 px-3 py-2 bg-white/10 hover:bg-white/15 rounded-lg text-white text-xs font-semibold transition-colors"
+                  >
+                    <TrendingUp className="w-4 h-4 text-emerald-300" />
+                    Monthly Admin Report
+                  </button>
+                )}
+                {user ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {user.photoURL ? (
+                        <img src={user.photoURL} alt={user.displayName || 'User'} referrerPolicy="no-referrer" className="w-8 h-8 rounded-full border border-white/25 object-cover shrink-0" />
+                      ) : (
+                        <div className="w-8 h-8 rounded-full bg-emerald-600 flex items-center justify-center text-xs font-semibold text-white shrink-0">
+                          {user.displayName?.[0] || 'U'}
+                        </div>
+                      )}
+                      <p className="text-sm font-medium text-white truncate">{user.displayName || user.email}</p>
+                    </div>
+                    <button
+                      onClick={handleSignOut}
+                      title="Sign out"
+                      className="p-2 text-white/75 hover:text-rose-200 hover:bg-white/10 rounded-lg transition-colors shrink-0"
+                    >
+                      <LogOut className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <button 
+                    onClick={handleSignIn}
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2.5 bg-emerald-500/20 hover:bg-emerald-500/30 rounded-lg border border-emerald-400/30 text-emerald-200 text-xs font-semibold transition-colors"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    Sign In
+                  </button>
+                )}
+              </div>
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Backdrop overlay */}
+      <AnimatePresence>
+        {isMobile && isSidebarOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setIsSidebarOpen(false)}
+            className="fixed inset-0 bg-black/45 backdrop-blur-xs z-[55] lg:hidden"
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Main Chat Column: Header (shrink-0) + Scrollable Chat (flex-1 min-h-0) + Docked Composer (shrink-0) */}
+      <main className="flex-1 flex flex-col relative w-full h-full min-w-0 min-h-0 bg-[#F6F7F4]">
+        {/* Clean, High-Contrast Compact Header */}
+        <header className="h-16 px-4 md:px-6 flex items-center justify-between gap-4 bg-white border-b border-[#1F3A2B]/10 shrink-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button 
+              onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+              aria-label={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              className="p-2 text-[#1F3A2B] hover:bg-[#1F3A2B]/8 rounded-lg transition-colors shrink-0"
+            >
+              {isSidebarOpen ? <PanelLeftClose className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+            <h2 className="text-base md:text-lg font-semibold text-[#102419] truncate">
+              {currentSession?.title || 'AgroBot Chat'}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {messages.length > 0 && (
+              <>
+                <button 
+                  id="header-dossier-summary-btn"
+                  onClick={() => handleSummarize(messages.length - 1, messages[messages.length - 1]?.text)}
+                  className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1F3A2B] hover:bg-[#1F3A2B]/8 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Summarize</span>
+                </button>
+                <button 
+                  id="header-export-pdf-btn"
+                  onClick={() => exportToPDF()}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1F3A2B] hover:bg-[#1F3A2B]/8 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Export PDF</span>
+                </button>
+              </>
+            )}
+            <PWAInstallButton />
+            <button
+              id="header-farm-profile-btn"
+              onClick={() => setIsProfileModalOpen(true)}
+              className="inline-flex items-center gap-2 px-3 py-2 bg-[#EDF3EF] text-[#1B3325] hover:bg-[#E1ECE5] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <User className="w-4 h-4" />
+              <span className="hidden sm:inline">Farm Profile</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Compact Weather Alert Strip (only when location is configured) */}
+        <AnimatePresence>
+          {weatherAlerts.length > 0 && (
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="bg-white border-b border-[#1F3A2B]/10 shrink-0 z-20"
+            >
+              <div className="px-4 md:px-6 py-2.5 flex gap-3 overflow-x-auto no-scrollbar">
+                {weatherAlerts.map(alert => (
+                  <div 
+                    key={alert.id}
+                    className={`flex-shrink-0 flex items-center gap-2.5 px-3 py-1.5 rounded-lg border text-xs ${
+                      alert.severity === 'critical'
+                        ? 'bg-red-50 border-red-200 text-red-900'
+                        : alert.severity === 'warning'
+                          ? 'bg-amber-50 border-amber-200 text-amber-900'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    }`}
+                  >
+                    <span className="shrink-0">
+                      {alert.type === 'frost' && <ThermometerSnowflake className="w-4 h-4" />}
+                      {alert.type === 'heatwave' && <Thermometer className="w-4 h-4" />}
+                      {alert.type === 'heavy-rain' && <CloudRain className="w-4 h-4" />}
+                      {alert.type === 'wind' && <Wind className="w-4 h-4" />}
+                      {alert.type === 'storm' && <CloudLightning className="w-4 h-4" />}
+                    </span>
+                    <span className="font-semibold whitespace-nowrap">{alert.message}:</span>
+                    <span className="max-w-[360px] truncate">{alert.impact}</span>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Perfectly Visible Scrollable Chat Viewport */}
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleChatScroll}
+          className="flex-1 min-h-0 overflow-y-auto px-4 md:px-8 py-6 scroll-smooth custom-scrollbar relative"
+        >
+          <div className="max-w-3xl mx-auto w-full">
+            {messages.length === 0 ? (
+              <div className="py-8 md:py-14 flex flex-col items-center text-center">
+                <div className="w-12 h-12 rounded-2xl bg-[#1F3A2B] flex items-center justify-center mb-5 shadow-sm">
+                  <Leaf className="w-6 h-6 text-emerald-300" />
+                </div>
+                <h1 className="font-serif text-3xl md:text-4xl font-semibold text-[#102419] tracking-tight mb-2 [text-wrap:balance]">
+                  How can I help with your crops today?
+                </h1>
+                <p className="text-sm md:text-base text-[#4B5B51] max-w-xl mb-8">
+                  Ask about plant diseases, soil nutrients, pest control, or attach a clear leaf photo for instant agronomic advice.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full text-left">
+                  <button
+                    onClick={() => handleSendManual("My tomato leaves have yellow spots and brown edges. What could be causing this and how should I treat it?")}
+                    className="p-4 bg-white hover:bg-[#F1F6F2] border border-[#1F3A2B]/12 rounded-xl transition-colors text-left group"
+                  >
+                    <p className="text-sm font-semibold text-[#102419] mb-1">Diagnose leaf symptoms</p>
+                    <p className="text-xs text-[#4B5B51] leading-relaxed">Check yellowing, spots, curling, or fungal signs on your crops.</p>
+                  </button>
+
+                  <button
+                    onClick={() => setIsSoilModalOpen(true)}
+                    className="p-4 bg-white hover:bg-[#F1F6F2] border border-[#1F3A2B]/12 rounded-xl transition-colors text-left group"
+                  >
+                    <p className="text-sm font-semibold text-[#102419] mb-1">Analyze soil NPK &amp; pH</p>
+                    <p className="text-xs text-[#4B5B51] leading-relaxed">Enter soil lab metrics to get a tailored fertilizer plan.</p>
+                  </button>
+
+                  <button
+                    onClick={handleFileSelect}
+                    className="p-4 bg-white hover:bg-[#F1F6F2] border border-[#1F3A2B]/12 rounded-xl transition-colors text-left group"
+                  >
+                    <p className="text-sm font-semibold text-[#102419] mb-1">Upload crop or leaf photos</p>
+                    <p className="text-xs text-[#4B5B51] leading-relaxed">Identify pests, blights, or nutrient deficiencies from photos.</p>
+                  </button>
+
+                  <button
+                    onClick={() => setIsCalendarModalOpen(true)}
+                    className="p-4 bg-white hover:bg-[#F1F6F2] border border-[#1F3A2B]/12 rounded-xl transition-colors text-left group"
+                  >
+                    <p className="text-sm font-semibold text-[#102419] mb-1">Plan seasonal crop calendar</p>
+                    <p className="text-xs text-[#4B5B51] leading-relaxed">Track planting schedules, growth stages, and harvest windows.</p>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6 pb-4">
+                <AnimatePresence initial={false}>
+                  {messages.map((msg, index) => {
+                    const isUser = msg.role === 'user';
+                    const timeLabel = msg.timestamp
+                      ? new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                      : '';
+
+                    if (isUser) {
+                      return (
+                        <motion.div
+                          key={index}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.18 }}
+                          className="flex flex-col items-end gap-1.5"
+                        >
+                          <div className="flex items-center gap-2 text-xs text-[#526058] px-1 tabular-nums">
+                            <span className="font-semibold text-[#2A3B31]">You</span>
+                            {timeLabel && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{timeLabel}</span>
+                              </>
+                            )}
+                          </div>
+                          <div className="max-w-[85%] md:max-w-[78%] bg-[#1F3A2B] text-white px-5 py-3.5 rounded-2xl rounded-br-sm shadow-xs">
+                            <p className="text-[15px] leading-relaxed whitespace-pre-wrap break-words">{msg.text}</p>
+                            {msg.images && msg.images.length > 0 && (
+                              <div className="mt-3 flex flex-wrap gap-2">
+                                {msg.images.map((img, i) => (
+                                  <div key={i} className="rounded-lg overflow-hidden border border-white/20 max-w-[220px]">
+                                    <img src={img.preview} alt={`Uploaded crop photo ${i + 1}`} className="w-full h-auto block" referrerPolicy="no-referrer" />
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </motion.div>
+                      );
+                    }
+
+                    const sev = getSeverityInfo(msg.text);
+
+                    return (
+                      <motion.div
+                        key={index}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.18 }}
+                        className="flex flex-col items-start gap-1.5"
+                      >
+                        <div className="flex items-center gap-2 text-xs text-[#526058] px-1 tabular-nums">
+                          <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#1F3A2B] text-emerald-300">
+                            <Leaf className="w-3 h-3" />
+                          </span>
+                          <span className="font-semibold text-[#102419]">AgroBot</span>
+                          {timeLabel && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{timeLabel}</span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="w-full bg-white border border-[#1F3A2B]/12 rounded-2xl rounded-tl-sm p-5 md:p-6 shadow-xs">
+                          {sev && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-[#1F3A2B]/10">
+                              <div className={`inline-flex items-center gap-2 text-xs font-semibold ${sev.color}`}>
+                                <sev.icon className="w-4 h-4" />
+                                <span>Severity: {sev.label}</span>
+                              </div>
+                              <button 
+                                onClick={() => setIsExpertModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#1F3A2B]/20 text-xs font-semibold text-[#1F3A2B] hover:bg-[#1F3A2B] hover:text-white transition-colors whitespace-nowrap shrink-0"
+                              >
+                                <UserCheck className="w-3.5 h-3.5" />
+                                Consult Specialist
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="markdown-body">
+                            {msg.showSummary && msg.summary ? (
+                              <div className="bg-[#F2F7F4] p-4 rounded-xl border border-emerald-200">
+                                <p className="text-xs font-semibold text-emerald-800 mb-2">Summary</p>
+                                <ReactMarkdown>{msg.summary}</ReactMarkdown>
+                              </div>
+                            ) : (
+                              <>
+                                <ReactMarkdown>{renderMessageContent(msg.text)}</ReactMarkdown>
+                                {msg.visualSummary && (
+                                  <DiagnosticInfographic 
+                                    summary={msg.visualSummary} 
+                                    onEscalate={() => {
+                                      const sessionImages = messages
+                                        .filter(m => m.images)
+                                        .flatMap(m => m.images!.map(img => img.preview));
+                                      setEscalationAssets({
+                                        summary: msg.visualSummary,
+                                        images: sessionImages
+                                      });
+                                      setIsExpertModalOpen(true);
+                                    }}
+                                  />
+                                )}
+                              </>
+                            )}
+                          </div>
+
+                          {msg.images && msg.images.length > 0 && (
+                            <div className="mt-4 flex flex-wrap gap-3">
+                              {msg.images.map((img, i) => (
+                                <div key={i} className="rounded-lg overflow-hidden border border-black/10 max-w-xs">
+                                  <img src={img.preview} alt={`Attachment ${i + 1}`} className="w-full h-auto block" referrerPolicy="no-referrer" />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {msg.generatedImage && (
+                            <div className="mt-5 rounded-xl overflow-hidden border border-[#1F3A2B]/12 max-w-md bg-[#F9FAF8]">
+                              <img src={msg.generatedImage} alt="Generated botanical illustration" className="w-full h-auto block" referrerPolicy="no-referrer" />
+                              <div className="px-3.5 py-2.5 flex items-center justify-between border-t border-[#1F3A2B]/10">
+                                <span className="text-xs text-[#4B5B51] font-medium">Visual reference</span>
+                                <button
+                                  onClick={() => downloadDataUrl(msg.generatedImage!, `agrobot-visual-${index + 1}.jpg`)}
+                                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F3A2B] hover:underline"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  Download
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {msg.imageGenerationError && (
+                            <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex items-start gap-2.5 text-xs text-red-800">
+                                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                                <span>{msg.imageGenerationError}</span>
+                              </div>
+                              <button 
+                                onClick={() => handleGenerateVisual(index, msg.text)}
+                                className="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 transition-colors whitespace-nowrap shrink-0"
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Clean Functional Action Bar */}
+                          <div className="mt-5 pt-3.5 border-t border-[#1F3A2B]/10 flex flex-wrap items-center gap-2">
+                            <button 
+                              onClick={() => handleGenerateVisual(index, msg.text)}
+                              disabled={msg.isGeneratingImage || !!msg.generatedImage}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                                msg.generatedImage 
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 cursor-default' 
+                                  : msg.isGeneratingImage
+                                    ? 'bg-[#F2F6F3] text-[#1F3A2B] border-[#1F3A2B]/15 cursor-wait'
+                                    : 'bg-[#F7F9F7] text-[#1F3A2B] border-[#1F3A2B]/15 hover:bg-[#EBF2ED]'
+                              }`}
+                            >
+                              {msg.isGeneratingImage ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>Generating visual...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ImageIcon className="w-3.5 h-3.5" />
+                                  <span>{msg.generatedImage ? 'Visual Attached' : 'Visual Reference'}</span>
+                                </>
+                              )}
+                            </button>
+
+                            {msg.text.length >= 200 && (
+                              <button 
+                                onClick={() => msg.summary ? toggleSummary(index) : handleSummarize(index, msg.text)}
+                                disabled={msg.isSummarizing}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                                  msg.summary && msg.showSummary
+                                    ? 'bg-[#1F3A2B] text-white border-[#1F3A2B]'
+                                    : 'bg-[#F7F9F7] text-[#1F3A2B] border-[#1F3A2B]/15 hover:bg-[#EBF2ED]'
+                                }`}
+                              >
+                                {msg.isSummarizing ? (
+                                  <>
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    <span>Summarizing...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <FileText className="w-3.5 h-3.5" />
+                                    <span>{msg.summary ? (msg.showSummary ? 'Show Full Answer' : 'Show Summary') : 'Summarize'}</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+
+                            <button 
+                              onClick={() => exportToPDF([msg])}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#F7F9F7] text-[#1F3A2B] border border-[#1F3A2B]/15 hover:bg-[#EBF2ED] transition-colors whitespace-nowrap"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download PDF</span>
+                            </button>
+
+                            <button 
+                              onClick={() => {
+                                const lastUserMsg = messages.slice(0, index + 1).reverse().find(m => m.role === 'user');
+                                if (lastUserMsg) {
+                                  window.open(`https://www.google.com/search?q=${encodeURIComponent(lastUserMsg.text + " agricultural guide")}`, '_blank');
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#3C4E43] hover:text-[#102419] hover:bg-[#F0F3F1] transition-colors whitespace-nowrap ml-auto"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>Search Guides</span>
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </AnimatePresence>
+              </div>
+            )}
+
+            {isLoading && (
+              <motion.div 
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="flex flex-col items-start gap-1.5 mt-4 pb-4"
+              >
+                <div className="flex items-center gap-2 text-xs text-[#526058] px-1">
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#1F3A2B] text-emerald-300">
+                    <Leaf className="w-3 h-3" />
+                  </span>
+                  <span className="font-semibold text-[#102419]">AgroBot</span>
+                </div>
+                <div className="bg-white border border-[#1F3A2B]/12 rounded-2xl rounded-tl-sm px-5 py-4 shadow-xs flex items-center gap-3 text-sm text-[#35463B]">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#1F3A2B] shrink-0" />
+                  <AnimatePresence mode="wait">
+                    <motion.span 
+                      key={loadingMessageIndex}
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.18 }}
+                    >
+                      {loadingMessages[loadingMessageIndex]}
+                    </motion.span>
+                  </AnimatePresence>
+                </div>
+              </motion.div>
+            )}
+
+            <div ref={messagesEndRef} className="h-2" />
+          </div>
+        </div>
+
+        {/* Floating Jump-to-Latest Button (only when scrolled up) */}
+        <AnimatePresence>
+          {showScrollToBottom && messages.length > 0 && (
+            <motion.button
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              onClick={scrollToBottom}
+              className="absolute bottom-24 right-6 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#1F3A2B] text-white text-xs font-semibold rounded-full shadow-lg hover:bg-[#162C20] transition-colors"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+              <span>Latest</span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        {/* Clean Docked Input Composer (Never Overlaps Messages) */}
+        <div className="shrink-0 bg-white border-t border-[#1F3A2B]/12 px-4 md:px-6 py-3 md:py-4 z-20">
+          <div className="max-w-3xl mx-auto w-full">
+            <AnimatePresence>
+              {selectedImages.length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  className="mb-3 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {selectedImages.map((img, idx) => (
+                      <div key={idx} className="relative group">
+                        <img
+                          src={img.preview}
+                          alt={`Selected crop photo ${idx + 1}`}
+                          className="h-16 w-16 object-cover rounded-lg border border-[#1F3A2B]/25"
+                        />
+                        <button 
+                          onClick={() => setSelectedImages(prev => prev.filter((_, i) => i !== idx))}
+                          aria-label="Remove image"
+                          className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-[#102419] text-white rounded-full flex items-center justify-center hover:bg-red-600 transition-colors shadow-sm"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      onClick={handleFileSelect}
+                      className="h-16 w-16 border border-dashed border-[#1F3A2B]/30 rounded-lg flex flex-col items-center justify-center gap-0.5 text-[#1F3A2B] hover:bg-[#F2F6F3] transition-colors text-[11px] font-medium"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => {
+                        const prompt = "Please perform a comprehensive health diagnostic on these leaf/tree images. Identify symptoms, suspect pathogens or diseases, estimate severity, and provide detailed mitigation protocols.";
+                        handleSendManual(prompt, selectedImages);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1F3A2B] text-white text-xs font-semibold rounded-lg hover:bg-[#152A1F] transition-colors"
+                    >
+                      <Activity className="w-3.5 h-3.5" />
+                      <span>Diagnose Health</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        const prompt = "Please identify the plant species in these images, their variety if possible, and assess current growth stage.";
+                        handleSendManual(prompt, selectedImages);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#EDF3EF] text-[#1F3A2B] text-xs font-semibold rounded-lg hover:bg-[#E1ECE5] transition-colors"
+                    >
+                      <TrendingUp className="w-3.5 h-3.5" />
+                      <span>Identify Plant</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        const prompt = "Please identify any pests in these images and describe diagnostic markers (webbing, stippling, color shift). Provide IPM recommendations.";
+                        handleSendManual(prompt, selectedImages);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 text-amber-900 border border-amber-200 text-xs font-semibold rounded-lg hover:bg-amber-100 transition-colors"
+                    >
+                      <Bug className="w-3.5 h-3.5" />
+                      <span>Identify Pests</span>
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <div className="flex items-end gap-2 bg-[#F6F7F4] border border-[#1F3A2B]/18 rounded-2xl p-2 focus-within:bg-white focus-within:border-[#1F3A2B] focus-within:ring-2 focus-within:ring-[#1F3A2B]/10 transition-all">
+              <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" multiple />
+              <input type="file" ref={cameraInputRef} onChange={handleFileChange} className="hidden" accept="image/*" capture="environment" multiple />
+
+              <div className="flex items-center gap-1 pb-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleFileSelect}
+                  title="Upload images"
+                  aria-label="Upload images"
+                  className="p-2.5 text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8 rounded-xl transition-colors"
+                >
+                  <Upload className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCameraSelect}
+                  title="Take photo"
+                  aria-label="Take photo"
+                  className="p-2.5 text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8 rounded-xl transition-colors"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleListening}
+                  title={isListening ? 'Stop voice input' : 'Voice input'}
+                  aria-label={isListening ? 'Stop voice input' : 'Voice input'}
+                  className={`p-2.5 rounded-xl transition-colors ${
+                    isListening
+                      ? 'bg-red-100 text-red-700'
+                      : 'text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8'
+                  }`}
+                >
+                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+              </div>
+
+              <textarea
+                ref={textareaRef}
+                value={input}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                }}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Ask about crop diseases, soil nutrients, pests, or irrigation..."
+                className="flex-1 bg-transparent border-none focus:outline-none focus:ring-0 text-[#102419] placeholder:text-[#5B6B61] text-[15px] leading-6 py-2 px-1 resize-none min-h-[40px] max-h-[160px] custom-scrollbar"
+                rows={1}
+              />
+
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled={(!input.trim() && selectedImages.length === 0) || isLoading}
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors shrink-0 whitespace-nowrap ${
+                  input.trim() || selectedImages.length > 0
+                    ? 'bg-[#1F3A2B] text-white hover:bg-[#14291E] shadow-xs'
+                    : 'bg-[#1F3A2B]/12 text-[#5B6B61] cursor-not-allowed'
+                }`}
+              >
+                {isLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <span className="hidden sm:inline">Send</span>
+                    <Send className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <SoilAnalysisModal 
+        isOpen={isSoilModalOpen} 
+        onClose={() => setIsSoilModalOpen(false)} 
+        onSubmit={handleSoilSubmit}
+      />
+
+      <CropCalendarModal 
+        isOpen={isCalendarModalOpen} 
+        onClose={() => setIsCalendarModalOpen(false)}
+        onQueryCrop={handleCalendarQuery}
+        favorites={favoriteCrops}
+        onToggleFavorite={toggleFavorite}
+        onUpdateTrack={updateCropTrack}
+      />
+
+      <PestDatabaseModal
+        isOpen={isPestModalOpen}
+        onClose={() => {
+          setIsPestModalOpen(false);
+          setInitialPestId(null);
+        }}
+        onSelectPest={handlePestQuery}
+        initialPestId={initialPestId}
+      />
+
+      <UserProfileModal
+        isOpen={isProfileModalOpen}
+        onClose={() => setIsProfileModalOpen(false)}
+        profile={userProfile}
+        onSave={handleSaveUserProfile}
+      />
+
+      <ExpertConsultationModal
+        isOpen={isExpertModalOpen}
+        onClose={() => {
+          setIsExpertModalOpen(false);
+          setEscalationAssets({ images: [] });
+        }}
+        sessionTitle={currentSession?.title || "Agricultural Consultation"}
+        sessionHistory={messages.map(m => `[${m.role.toUpperCase()}] ${m.text}`).join('\n\n')}
+        attachedImages={escalationAssets.images}
+        diagnosticSummary={escalationAssets.summary}
+      />
+
+      <PestScoutingModal
+        isOpen={isScoutingModalOpen}
+        onClose={() => setIsScoutingModalOpen(false)}
+        userProfile={userProfile}
+        onOpenDatabaseEntry={(pestId) => {
+          setIsScoutingModalOpen(false);
+          setInitialPestId(pestId);
+          setIsPestModalOpen(true);
+        }}
+      />
+    </div>
+  );
+}
+

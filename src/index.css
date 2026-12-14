@@ -1,0 +1,215 @@
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500;1,9..144,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-ag-green: #1F3A2B;
+  --color-ag-light: #F6F7F4;
+  --color-ag-accent: #16A34A;
+  --color-glass-surface: rgba(255, 255, 255, 0.96);
+  --color-glass-border: rgba(31, 58, 43, 0.12);
+}
+
+body {
+  @apply font-sans m-0 p-0 text-[#141E18] antialiased;
+  background-color: var(--color-ag-light);
+  overflow: hidden;
+}
+
+.glass-panel {
+  background: var(--color-glass-surface);
+  border: 1px solid var(--color-glass-border);
+  box-shadow: 0 2px 12px rgba(15, 23, 20, 0.04);
+}
+
+.glass-panel-dark {
+  background: rgba(31, 58, 43, 0.04);
+  border: 1px solid rgba(31, 58, 43, 0.1);
+}
+
+.technical-label {
+  @apply font-sans text-xs font-semibold tracking-normal text-[#4B5B51];
+}
+
+/* Crisp, high-contrast Markdown typography for AI chat responses */
+.markdown-body {
+  color: #16221B;
+  font-size: 0.96875rem; /* 15.5px */
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.markdown-body > *:first-child {
+  margin-top: 0;
+}
+
+.markdown-body > *:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body p {
+  margin-top: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  color: #102419;
+  font-weight: 700;
+  line-height: 1.35;
+  margin-top: 1.35rem;
+  margin-bottom: 0.55rem;
+}
+
+.markdown-body h1 {
+  font-size: 1.35rem;
+}
+
+.markdown-body h2 {
+  font-size: 1.15rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid rgba(31, 58, 43, 0.1);
+}
+
+.markdown-body h3 {
+  font-size: 1.02rem;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin-top: 0.6rem;
+  margin-bottom: 0.85rem;
+  padding-left: 1.4rem;
+}
+
+.markdown-body ul {
+  list-style-type: disc;
+}
+
+.markdown-body ol {
+  list-style-type: decimal;
+}
+
+.markdown-body li {
+  margin-top: 0.35rem;
+  margin-bottom: 0.35rem;
+  padding-left: 0.2rem;
+}
+
+.markdown-body li::marker {
+  color: #1F3A2B;
+  font-weight: 600;
+}
+
+.markdown-body strong {
+  color: #0E2016;
+  font-weight: 700;
+}
+
+.markdown-body a {
+  color: #166534;
+  text-decoration: underline;
+  text-decoration-color: rgba(22, 101, 52, 0.35);
+  text-underline-offset: 2px;
+  font-weight: 500;
+  transition: color 150ms ease, text-decoration-color 150ms ease;
+}
+
+.markdown-body a:hover {
+  color: #14532D;
+  text-decoration-color: #14532D;
+}
+
+.markdown-body blockquote {
+  margin: 0.9rem 0;
+  padding: 0.75rem 1rem;
+  background-color: #F2F6F3;
+  border: 1px solid rgba(31, 58, 43, 0.12);
+  border-radius: 0.5rem;
+  color: #24382C;
+}
+
+.markdown-body code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background-color: #EEF2EF;
+  color: #163022;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.3rem;
+}
+
+.markdown-body pre {
+  margin: 0.9rem 0;
+  padding: 0.9rem 1rem;
+  background-color: #16241C;
+  color: #EDF4EF;
+  border-radius: 0.6rem;
+  overflow-x: auto;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  display: block;
+  overflow-x: auto;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid rgba(31, 58, 43, 0.14);
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+}
+
+.markdown-body th {
+  background-color: #EFF4F0;
+  color: #14261C;
+  font-weight: 600;
+}
+
+.markdown-body hr {
+  border: none;
+  border-top: 1px solid rgba(31, 58, 43, 0.12);
+  margin: 1.25rem 0;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(31, 58, 43, 0.18);
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(31, 58, 43, 0.32);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

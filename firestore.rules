@@ -1,0 +1,167 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email_verified == true && (
+        request.auth.token.email == 'parthbodar777@gmail.com' ||
+        request.auth.token.email == 'parthbodar2003@gmail.com'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // User Profile Rules
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().keys().hasAll(['location', 'typicalCrops', 'farmingPractices'])
+        && incoming().keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL',
+          'location', 'typicalCrops', 'farmingPractices',
+          'weatherPatterns', 'soilType', 'waterSources', 'nearbyFlora',
+          'favoriteCrops', 'role', 'status', 'createdAt', 'lastLogin', 'updatedAt'
+        ])
+        && (!('role' in incoming()) || incoming().role == 'user')
+        && (!('status' in incoming()) || incoming().status == 'active')
+        && (!('createdAt' in incoming()) || incoming().createdAt == request.time);
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'lastLogin',
+          'location', 'typicalCrops', 'farmingPractices',
+          'weatherPatterns', 'soilType', 'waterSources', 'nearbyFlora',
+          'favoriteCrops', 'updatedAt'
+        ]);
+
+      function isValidUserProfile(data, uid) {
+        return (!('uid' in data) || data.uid == uid)
+          && isOptionalString(data, 'email', 320)
+          && isOptionalString(data, 'displayName', 200)
+          && isOptionalString(data, 'photoURL', 2048)
+          && (data.location is string && data.location.size() <= 500)
+          && (data.typicalCrops is string && data.typicalCrops.size() <= 1000)
+          && (data.farmingPractices is string && data.farmingPractices.size() <= 1000)
+          && isOptionalString(data, 'weatherPatterns', 500)
+          && isOptionalString(data, 'soilType', 500)
+          && isOptionalString(data, 'waterSources', 500)
+          && isOptionalString(data, 'nearbyFlora', 500)
+          && (!('favoriteCrops' in data) || (data.favoriteCrops is list && data.favoriteCrops.size() <= 100));
+      }
+
+      // Sessions
+      match /sessions/{sessionId} {
+        allow list: if isOwner(userId) || isAdmin();
+        allow get: if isValidId(sessionId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(sessionId)
+          && isOwner(userId)
+          && isValidSession(incoming(), userId)
+          && incoming().keys().hasAll(['title', 'createdAt', 'userId'])
+          && incoming().keys().hasOnly(['title', 'timestamp', 'createdAt', 'updatedAt', 'userId'])
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(sessionId)
+          && isOwner(userId)
+          && isValidSession(incoming(), userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt', 'timestamp']);
+        allow delete: if isValidId(sessionId) && (isOwner(userId) || isAdmin());
+
+        function isValidSession(data, uid) {
+          return (data.title is string && data.title.size() <= 200)
+            && (data.userId == uid)
+            && (!('timestamp' in data) || data.timestamp is number);
+        }
+
+        // Messages
+        match /messages/{messageId} {
+          allow list: if isOwner(userId) || isAdmin();
+          allow get: if isValidId(messageId) && (isOwner(userId) || isAdmin());
+          allow create: if isValidId(messageId)
+            && isOwner(userId)
+            && isValidMessage(incoming())
+            && incoming().keys().hasAll(['role', 'text', 'timestamp'])
+            && incoming().keys().hasOnly(['role', 'text', 'timestamp', 'images', 'visualSummary', 'generatedImage']);
+
+          function isValidMessage(data) {
+            return (data.role in ['user', 'model'])
+              && (data.text is string && data.text.size() <= 100000)
+              && (!('images' in data) || data.images == null || (data.images is list && data.images.size() <= 10))
+              && (!('visualSummary' in data) || data.visualSummary == null || data.visualSummary is map)
+              && (!('generatedImage' in data) || data.generatedImage == null || (data.generatedImage is string && data.generatedImage.size() <= 2048));
+          }
+        }
+      }
+    }
+
+    // Expert Consultations
+    match /consultations/{consultationId} {
+      allow list: if isAdmin();
+      allow get: if isValidId(consultationId) && ((isSignedIn() && resource.data.userId == request.auth.uid) || isAdmin());
+      allow create: if isValidId(consultationId)
+        && isSignedIn()
+        && isValidConsultation(incoming())
+        && incoming().userId == request.auth.uid
+        && (!('userEmail' in incoming()) || incoming().userEmail == null || incoming().userEmail == request.auth.token.email)
+        && incoming().keys().hasAll(['userId', 'userEmail', 'userName', 'details', 'createdAt'])
+        && incoming().keys().hasOnly([
+          'userId', 'userEmail', 'userName', 'subject', 'details',
+          'sessionHistory', 'attachedImages', 'diagnosticSummary',
+          'cropType', 'location', 'priority', 'status', 'createdAt'
+        ])
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(consultationId)
+        && isAdmin()
+        && isValidConsultation(incoming())
+        && incoming().userId == existing().userId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(consultationId) && isAdmin();
+
+      function isValidConsultation(data) {
+        return (data.userId is string && data.userId.size() <= 128)
+          && (!('userEmail' in data) || data.userEmail == null || (data.userEmail is string && data.userEmail.size() <= 320))
+          && isOptionalString(data, 'userName', 200)
+          && isOptionalString(data, 'subject', 300)
+          && (data.details is string && data.details.size() <= 10000)
+          && isOptionalString(data, 'cropType', 200)
+          && isOptionalString(data, 'location', 500)
+          && (!('priority' in data) || data.priority in ['Standard', 'Urgent'])
+          && isOptionalString(data, 'sessionHistory', 100000)
+          && (!('attachedImages' in data) || (data.attachedImages is list && data.attachedImages.size() <= 20))
+          && (!('diagnosticSummary' in data) || data.diagnosticSummary == null || data.diagnosticSummary is map)
+          && (!('status' in data) || data.status in ['pending', 'reviewed', 'resolved']);
+      }
+    }
+  }
+}

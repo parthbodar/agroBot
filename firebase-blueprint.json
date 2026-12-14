@@ -1,0 +1,104 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Environmental and agricultural profile for the user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 320 },
+        "displayName": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 2048 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "location": { "type": "string", "maxLength": 500 },
+        "typicalCrops": { "type": "string", "maxLength": 1000 },
+        "farmingPractices": { "type": "string", "maxLength": 1000 },
+        "weatherPatterns": { "type": "string", "maxLength": 500 },
+        "soilType": { "type": "string", "maxLength": 500 },
+        "waterSources": { "type": "string", "maxLength": 500 },
+        "nearbyFlora": { "type": "string", "maxLength": 500 },
+        "favoriteCrops": { "type": "array", "items": { "type": "object" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLogin": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["location", "typicalCrops", "farmingPractices"]
+    },
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "A diagnostic conversation session.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["title", "createdAt", "userId"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A single message in a chat session.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string", "maxLength": 100000 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "visualSummary": { "type": "object" },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "preview": { "type": "string" },
+              "mimeType": { "type": "string" }
+            }
+          }
+        },
+        "generatedImage": { "type": "string" }
+      },
+      "required": ["role", "text", "timestamp"]
+    },
+    "ExpertConsultation": {
+      "title": "ExpertConsultation",
+      "description": "A request for a human specialist review.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 320 },
+        "userName": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "maxLength": 300 },
+        "details": { "type": "string", "maxLength": 10000 },
+        "cropType": { "type": "string", "maxLength": 200 },
+        "location": { "type": "string", "maxLength": 500 },
+        "priority": { "type": "string", "enum": ["Standard", "Urgent"] },
+        "sessionHistory": { "type": "string", "maxLength": 100000 },
+        "attachedImages": { "type": "array", "items": { "type": "string" } },
+        "diagnosticSummary": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "userName", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profile and environmental settings."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": "ChatSession",
+      "description": "User's chat sessions."
+    },
+    "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Messages within a session."
+    },
+    "/consultations/{consultationId}": {
+      "schema": "ExpertConsultation",
+      "description": "Escalated consultation requests for specialists."
+    }
+  }
+}
