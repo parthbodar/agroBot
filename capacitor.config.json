@@ -5,24 +5,31 @@
   "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https",
+    "iosScheme": "https",
     "cleartext": false
   },
   "android": {
-    "backgroundColor": "#FAF9F6",
+    "backgroundColor": "#F6F7F4",
     "allowMixedContent": false,
     "captureInput": true,
     "webContentsDebuggingEnabled": false
   },
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#F6F7F4",
+    "allowsLinkPreview": false,
+    "scrollEnabled": true
+  },
   "plugins": {
     "SplashScreen": {
-      "launchShowDuration": 1800,
-      "backgroundColor": "#2D4635",
+      "launchShowDuration": 1600,
+      "backgroundColor": "#1F3A2B",
       "showSpinner": false,
       "androidScaleType": "CENTER_CROP"
     },
     "StatusBar": {
       "style": "DARK",
-      "backgroundColor": "#2D4635"
+      "backgroundColor": "#1F3A2B"
     }
   }
 }

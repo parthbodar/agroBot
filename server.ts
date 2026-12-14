@@ -23,7 +23,7 @@ const INCLUDED_ROOT_FILES = [
   ".gitignore",
 ];
 
-const INCLUDED_DIRS = ["src", "public", "android-setup"];
+const INCLUDED_DIRS = ["src", "public", "android-setup", "ios-setup", ".github"];
 
 function addDirectoryToZip(zip: JSZip, dirPath: string, zipBasePath: string) {
   if (!fs.existsSync(dirPath)) return;
@@ -40,6 +40,47 @@ function addDirectoryToZip(zip: JSZip, dirPath: string, zipBasePath: string) {
   }
 }
 
+async function handleDownloadMobileProject(_req: express.Request, res: express.Response) {
+  try {
+    const rootDir = process.cwd();
+    const zip = new JSZip();
+    const folder = zip.folder("AgroBot-Mobile-Android-iOS-GitHub");
+
+    if (!folder) {
+      res.status(500).json({ error: "Failed to initialize zip archive." });
+      return;
+    }
+
+    for (const fileName of INCLUDED_ROOT_FILES) {
+      const fullPath = path.join(rootDir, fileName);
+      if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+        folder.file(fileName, fs.readFileSync(fullPath));
+      }
+    }
+
+    for (const dirName of INCLUDED_DIRS) {
+      addDirectoryToZip(folder, path.join(rootDir, dirName), dirName);
+    }
+
+    const buffer = await zip.generateAsync({
+      type: "nodebuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="AgroBot-Mobile-Android-iOS-GitHub.zip"'
+    );
+    res.setHeader("Content-Length", buffer.length.toString());
+    res.send(buffer);
+  } catch (err) {
+    console.error("Failed to generate mobile project ZIP:", err);
+    res.status(500).json({ error: "Failed to generate project ZIP archive." });
+  }
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -51,45 +92,107 @@ async function startServer() {
     res.json({ status: "ok" });
   });
 
-  // Download full AgroBot + Capacitor Android APK source code as a single ZIP
-  app.get("/api/download-apk-project", async (req, res) => {
-    try {
-      const rootDir = process.cwd();
-      const zip = new JSZip();
-      const folder = zip.folder("AgroBot-Android-APK-Project");
+  // Download full AgroBot Android + iOS + GitHub Actions source code as a single ZIP
+  app.get("/api/download-apk-project", handleDownloadMobileProject);
+  app.get("/api/download-mobile-project", handleDownloadMobileProject);
 
-      if (!folder) {
-        res.status(500).json({ error: "Failed to initialize zip archive." });
+  // Connect a public GitHub repo and fetch latest Android (.apk) & iOS (.ipa) release builds
+  app.get("/api/github/releases", async (req, res) => {
+    const rawRepo = typeof req.query.repo === "string" ? req.query.repo.trim() : "";
+    const normalized = rawRepo
+      .replace(/^https?:\/\/(www\.)?github\.com\//i, "")
+      .replace(/\.git$/i, "")
+      .replace(/^\/+|\/+$/g, "");
+
+    if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(normalized)) {
+      res.status(400).json({
+        error: "Enter a valid GitHub repository like username/agrobot-app.",
+      });
+      return;
+    }
+
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "AgroBot-Mobile-Release-Client",
+    };
+
+    try {
+      const repoResp = await fetch(`https://api.github.com/repos/${normalized}`, { headers });
+      if (repoResp.status === 404) {
+        res.status(404).json({
+          error: `Repository "${normalized}" was not found or is private. Make sure the repository exists and is public.`,
+        });
+        return;
+      }
+      if (!repoResp.ok) {
+        res.status(repoResp.status).json({
+          error: "Could not reach GitHub API right now. Please try again in a moment.",
+        });
         return;
       }
 
-      for (const fileName of INCLUDED_ROOT_FILES) {
-        const fullPath = path.join(rootDir, fileName);
-        if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
-          folder.file(fileName, fs.readFileSync(fullPath));
-        }
-      }
+      const repoData = (await repoResp.json()) as {
+        full_name: string;
+        html_url: string;
+        default_branch: string;
+        description?: string | null;
+      };
 
-      for (const dirName of INCLUDED_DIRS) {
-        addDirectoryToZip(folder, path.join(rootDir, dirName), dirName);
-      }
+      let latestRelease: {
+        tagName: string;
+        name: string;
+        htmlUrl: string;
+        publishedAt: string;
+        androidApkUrl: string | null;
+        androidApkName: string | null;
+        iosIpaUrl: string | null;
+        iosIpaName: string | null;
+      } | null = null;
 
-      const buffer = await zip.generateAsync({
-        type: "nodebuffer",
-        compression: "DEFLATE",
-        compressionOptions: { level: 6 },
-      });
-
-      res.setHeader("Content-Type", "application/zip");
-      res.setHeader(
-        "Content-Disposition",
-        'attachment; filename="AgroBot-Android-APK-Project.zip"'
+      const releaseResp = await fetch(
+        `https://api.github.com/repos/${normalized}/releases/latest`,
+        { headers }
       );
-      res.setHeader("Content-Length", buffer.length.toString());
-      res.send(buffer);
+
+      if (releaseResp.ok) {
+        const rel = (await releaseResp.json()) as {
+          tag_name: string;
+          name?: string;
+          html_url: string;
+          published_at: string;
+          assets?: { name: string; browser_download_url: string }[];
+        };
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        const apkAsset = assets.find((a) => a.name.toLowerCase().endsWith(".apk")) || null;
+        const ipaAsset = assets.find((a) => a.name.toLowerCase().endsWith(".ipa")) || null;
+
+        latestRelease = {
+          tagName: rel.tag_name,
+          name: rel.name || rel.tag_name,
+          htmlUrl: rel.html_url,
+          publishedAt: rel.published_at,
+          androidApkUrl: apkAsset?.browser_download_url || null,
+          androidApkName: apkAsset?.name || null,
+          iosIpaUrl: ipaAsset?.browser_download_url || null,
+          iosIpaName: ipaAsset?.name || null,
+        };
+      }
+
+      res.json({
+        connected: true,
+        fullName: repoData.full_name,
+        htmlUrl: repoData.html_url,
+        defaultBranch: repoData.default_branch,
+        description: repoData.description || "",
+        actionsUrl: `${repoData.html_url}/actions`,
+        releasesUrl: `${repoData.html_url}/releases`,
+        latestRelease,
+      });
     } catch (err) {
-      console.error("Failed to generate APK project ZIP:", err);
-      res.status(500).json({ error: "Failed to generate project ZIP archive." });
+      console.error("GitHub API lookup error:", err);
+      res.status(502).json({
+        error: "Unable to contact GitHub right now. Check your connection and try again.",
+      });
     }
   });
 
