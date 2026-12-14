@@ -623,18 +623,19 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
                 </div>
 
                 <div className="relative group/search mb-6">
-                  <Search className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors duration-300 ${isSearching ? 'text-emerald-400 animate-pulse' : 'text-white/30'}`} />
+                  <Search className={`absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors duration-200 ${isSearching ? 'text-emerald-300 animate-pulse' : 'text-white/65 group-focus-within/search:text-emerald-300'}`} />
                   <input 
-                     type="text"
+                    type="text"
                     placeholder="Search pest records..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    className="w-full bg-white/10 border border-white/10 rounded-sm py-2 pl-10 pr-10 text-sm focus:outline-none focus:border-emerald-400 transition-all placeholder:text-white/20"
+                    className="w-full bg-white/12 border-[1.5px] border-white/30 hover:border-white/50 focus:border-emerald-300 focus:ring-4 focus:ring-emerald-400/20 rounded-xl py-2.5 pl-10 pr-10 text-sm text-white outline-none transition-all placeholder:text-white/55"
                   />
                   {searchTerm && (
                     <button 
                       onClick={() => setSearchTerm('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 hover:bg-white/10 rounded-full transition-colors text-white/40 hover:text-white"
+                      aria-label="Clear search"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-white/15 rounded-full transition-colors text-white/70 hover:text-white"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>

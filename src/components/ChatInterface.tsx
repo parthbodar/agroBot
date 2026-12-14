@@ -1884,7 +1884,7 @@ export default function ChatInterface() {
         </AnimatePresence>
 
         {/* Clean Docked Input Composer (Never Overlaps Messages) */}
-        <div className="shrink-0 bg-white border-t border-[#1F3A2B]/12 px-4 md:px-6 py-3 md:py-4 z-20">
+        <div className="shrink-0 bg-[#F6F7F4] border-t border-[#1F3A2B]/10 px-4 md:px-6 py-3 md:py-4 z-20">
           <div className="max-w-3xl mx-auto w-full">
             <AnimatePresence>
               {selectedImages.length > 0 && (
@@ -1956,7 +1956,7 @@ export default function ChatInterface() {
               )}
             </AnimatePresence>
 
-            <div className="flex items-end gap-2 bg-[#F6F7F4] border border-[#1F3A2B]/18 rounded-2xl p-2 focus-within:bg-white focus-within:border-[#1F3A2B] focus-within:ring-2 focus-within:ring-[#1F3A2B]/10 transition-all">
+            <div className="flex items-end gap-2 bg-white border-[1.5px] border-[#1F3A2B]/35 hover:border-[#1F3A2B]/55 focus-within:border-[#1F3A2B] focus-within:ring-4 focus-within:ring-emerald-600/15 shadow-[0_2px_12px_rgba(31,58,43,0.06)] focus-within:shadow-[0_6px_20px_rgba(31,58,43,0.12)] rounded-2xl p-2 transition-all duration-200">
               <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" multiple />
               <input type="file" ref={cameraInputRef} onChange={handleFileChange} className="hidden" accept="image/*" capture="environment" multiple />
 
@@ -2005,7 +2005,7 @@ export default function ChatInterface() {
                 }}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask about crop diseases, soil nutrients, pests, or irrigation..."
-                className="flex-1 bg-transparent border-none focus:outline-none focus:ring-0 text-[#102419] placeholder:text-[#5B6B61] text-[15px] leading-6 py-2 px-1 resize-none min-h-[40px] max-h-[160px] custom-scrollbar"
+                className="flex-1 bg-transparent border-none outline-none focus:outline-none focus:ring-0 text-[#102419] placeholder:text-[#5B6B61] text-[15px] leading-6 py-2 px-1 resize-none min-h-[40px] max-h-[160px] custom-scrollbar"
                 rows={1}
               />
 
