@@ -94,9 +94,184 @@ async function startServer() {
 
   app.use(express.json({ limit: "25mb" }));
 
+  // Allow native Capacitor Android & iOS WebView origins to reach backend /api/* routes
+  const NATIVE_APP_ORIGINS = new Set([
+    "https://localhost",
+    "http://localhost",
+    "capacitor://localhost",
+    "ionic://localhost",
+  ]);
+  app.use("/api", (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && NATIVE_APP_ORIGINS.has(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
+      if (req.method === "OPTIONS") {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   // API routes
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok" });
+  });
+
+  // Server-side Google Maps Platform Reverse Geocoding proxy (avoids browser CORS & keeps calls clean)
+  app.post("/api/location/reverse-geocode", async (req, res) => {
+    try {
+      const { latitude, longitude } = req.body ?? {};
+      const lat = typeof latitude === "number" ? latitude : Number(latitude);
+      const lng = typeof longitude === "number" ? longitude : Number(longitude);
+
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        res.status(400).json({ error: "Valid latitude (-90..90) and longitude (-180..180) are required." });
+        return;
+      }
+
+      const mapsApiKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || "").trim();
+      if (!mapsApiKey) {
+        res.status(503).json({
+          error: "Google Maps API key is not configured on the server.",
+          code: "MISSING_API_KEY",
+        });
+        return;
+      }
+
+      const pickComponent = (
+        components: Array<{ types?: string[]; longText?: string; shortText?: string; long_name?: string; short_name?: string }> | undefined,
+        candidateTypes: string[]
+      ): string => {
+        if (!Array.isArray(components)) return "";
+        for (const t of candidateTypes) {
+          const match = components.find((c) => Array.isArray(c.types) && c.types.includes(t));
+          if (match) {
+            return (match.longText || match.long_name || match.shortText || match.short_name || "").trim();
+          }
+        }
+        return "";
+      };
+
+      const buildLocationResponse = (
+        formattedAddress: string,
+        components: Array<{ types?: string[]; longText?: string; shortText?: string; long_name?: string; short_name?: string }> | undefined,
+        placeId: string
+      ) => {
+        const locality = pickComponent(components, [
+          "locality",
+          "postal_town",
+          "sublocality",
+          "sublocality_level_1",
+          "administrative_area_level_2",
+        ]);
+        const region = pickComponent(components, ["administrative_area_level_1"]);
+        const country = pickComponent(components, ["country"]);
+        const parts = [locality, region, country].filter(Boolean);
+        const shortLocation =
+          parts.length > 0
+            ? parts.join(", ")
+            : formattedAddress || `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+
+        return {
+          latitude: Number(lat.toFixed(6)),
+          longitude: Number(lng.toFixed(6)),
+          formattedAddress: (formattedAddress || shortLocation).slice(0, 300),
+          shortLocation: shortLocation.slice(0, 200),
+          locality: locality.slice(0, 150),
+          region: region.slice(0, 150),
+          country: country.slice(0, 100),
+          placeId: (placeId || "").slice(0, 200),
+        };
+      };
+
+      // Primary: Google Maps Platform Geocoding API v4 (REST)
+      const v4Url = new URL("https://geocode.googleapis.com/v4/geocode/location");
+      v4Url.searchParams.set("location.latitude", lat.toString());
+      v4Url.searchParams.set("location.longitude", lng.toString());
+      v4Url.searchParams.set("languageCode", "en");
+
+      const v4Resp = await fetch(v4Url.toString(), {
+        method: "GET",
+        headers: {
+          "X-Goog-Api-Key": mapsApiKey,
+          "X-Goog-FieldMask": "results.placeId,results.formattedAddress,results.addressComponents,plusCode",
+          "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+        },
+      });
+
+      const v4Json = (await v4Resp.json().catch(() => null)) as any;
+
+      if (v4Resp.status === 429 || v4Json?.error?.status === "RESOURCE_EXHAUSTED") {
+        res.status(429).json({
+          error: "Google Maps Platform demo quota reached.",
+          code: "RESOURCE_EXHAUSTED",
+          quotaExceeded: true,
+        });
+        return;
+      }
+
+      if (v4Resp.ok && Array.isArray(v4Json?.results) && v4Json.results.length > 0) {
+        const top = v4Json.results[0];
+        res.json(
+          buildLocationResponse(
+            top.formattedAddress || "",
+            top.addressComponents,
+            top.placeId || ""
+          )
+        );
+        return;
+      }
+
+      // Fallback: Standard Google Maps Geocoding REST API if v4 endpoint is not enabled on the key
+      const fallbackUrl = new URL("https://maps.googleapis.com/maps/api/geocode/json");
+      fallbackUrl.searchParams.set("latlng", `${lat},${lng}`);
+      fallbackUrl.searchParams.set("language", "en");
+      fallbackUrl.searchParams.set("key", mapsApiKey);
+
+      const fbResp = await fetch(fallbackUrl.toString(), {
+        headers: {
+          "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+        },
+      });
+      const fbJson = (await fbResp.json().catch(() => null)) as any;
+
+      if (
+        fbResp.status === 429 ||
+        fbJson?.status === "OVER_QUERY_LIMIT" ||
+        fbJson?.status === "OVER_DAILY_LIMIT"
+      ) {
+        res.status(429).json({
+          error: "Google Maps Platform demo quota reached.",
+          code: "RESOURCE_EXHAUSTED",
+          quotaExceeded: true,
+        });
+        return;
+      }
+
+      if (fbResp.ok && fbJson?.status === "OK" && Array.isArray(fbJson?.results) && fbJson.results.length > 0) {
+        const top = fbJson.results[0];
+        res.json(
+          buildLocationResponse(
+            top.formatted_address || "",
+            top.address_components,
+            top.place_id || ""
+          )
+        );
+        return;
+      }
+
+      // Graceful coordinate-only fallback if geocoding returns ZERO_RESULTS
+      res.json(buildLocationResponse(`${lat.toFixed(4)}, ${lng.toFixed(4)}`, [], ""));
+    } catch (error: any) {
+      console.error("Server reverse-geocode error:", error);
+      res.status(502).json({
+        error: "Unable to resolve address for detected GPS coordinates.",
+      });
+    }
   });
 
   // Server-side Gemini API endpoints

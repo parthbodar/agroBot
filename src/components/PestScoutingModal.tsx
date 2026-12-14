@@ -63,7 +63,7 @@ export default function PestScoutingModal({
     const newImages: { data: string; mimeType: string; preview: string }[] = [];
     let processedFiles = 0;
 
-    Array.from(files).forEach(file => {
+    (Array.from(files) as File[]).forEach((file) => {
       if (!file.type.startsWith('image/')) {
         setError("Please upload valid image files.");
         return;
@@ -113,48 +113,49 @@ export default function PestScoutingModal({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 bg-[#2D4635]/40 backdrop-blur-md z-[100] flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-[#2D4635]/40 backdrop-blur-md z-[100] flex items-center justify-center p-2.5 min-[390px]:p-4 pt-safe pb-safe">
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 20 }}
-          className="bg-[#FAF9F6] w-full max-w-2xl rounded-sm shadow-2xl overflow-hidden border border-black/10 flex flex-col max-h-[90vh]"
+          className="bg-[#FAF9F6] w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden border border-black/10 flex flex-col max-h-[92dvh]"
         >
           {/* Header */}
-          <div className="p-8 border-b border-black/5 bg-white flex justify-between items-start">
-            <div>
-              <div className="flex items-center gap-3 text-emerald-700 mb-2">
-                <Camera className="w-5 h-5" />
-                <span className="text-[10px] uppercase tracking-[0.3em] font-bold">Field Diagnostics</span>
+          <div className="p-4 min-[390px]:p-5 sm:p-6 md:p-8 border-b border-black/5 bg-white flex justify-between items-start gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 text-emerald-700 mb-1.5 md:mb-2">
+                <Camera className="w-4 h-4 md:w-5 md:h-5 shrink-0" />
+                <span className="text-[10px] uppercase tracking-[0.25em] font-bold">Field Diagnostics</span>
               </div>
-              <h2 className="font-serif text-3xl italic tracking-tight text-[#1A1A1A]">Crop Diagnostic Assistant</h2>
-              <p className="text-xs text-black/40 mt-2 font-serif italic">AI vision optimized for identifying pests, diseases, and nutrient deficiencies relative to your farm profile.</p>
+              <h2 className="font-serif text-xl min-[390px]:text-2xl md:text-3xl italic tracking-tight text-[#1A1A1A]">Crop Diagnostic Assistant</h2>
+              <p className="text-xs text-black/40 mt-1.5 md:mt-2 font-serif italic">AI vision optimized for identifying pests, diseases, and nutrient deficiencies relative to your farm profile.</p>
             </div>
             <button 
               onClick={onClose}
-              className="p-2 hover:bg-black/5 rounded-full transition-colors"
+              aria-label="Close Diagnostic Assistant"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-black/5 rounded-full transition-colors -mr-1 shrink-0"
             >
               <X className="w-5 h-5 text-black/40" />
             </button>
           </div>
 
-          <div className="overflow-y-auto p-8 flex-1">
+          <div className="overflow-y-auto p-4 min-[390px]:p-5 sm:p-6 md:p-8 flex-1">
             {step === 'upload' && (
               <motion.div 
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="space-y-8"
+                className="space-y-5 md:space-y-8"
               >
                 {selectedImages.length === 0 ? (
                   <div 
                     onClick={() => fileInputRef.current?.click()}
-                    className="border-2 border-dashed border-black/10 rounded-sm p-12 text-center hover:border-emerald-500/50 hover:bg-emerald-50/10 cursor-pointer transition-all group"
+                    className="border-2 border-dashed border-black/10 rounded-xl p-6 min-[390px]:p-8 sm:p-12 text-center hover:border-emerald-500/50 hover:bg-emerald-50/10 cursor-pointer transition-all group"
                   >
-                    <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center mx-auto mb-6 shadow-sm group-hover:scale-110 transition-transform">
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 bg-white rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6 shadow-sm group-hover:scale-110 transition-transform">
                       <Upload className="w-6 h-6 text-emerald-600" />
                     </div>
-                    <h3 className="font-serif text-xl italic mb-2">Capture or Upload Sample(s)</h3>
-                    <p className="text-sm text-black/40 max-w-xs mx-auto font-serif">Upload clear photos of the pest or crop damage for AI identification. You can upload multiple images for better accuracy.</p>
+                    <h3 className="font-serif text-lg sm:text-xl italic mb-2">Capture or Upload Sample(s)</h3>
+                    <p className="text-xs sm:text-sm text-black/40 max-w-xs mx-auto font-serif">Upload clear photos of the pest or crop damage for AI identification. You can upload multiple images for better accuracy.</p>
                     <input 
                       ref={fileInputRef}
                       type="file"
@@ -176,15 +177,16 @@ export default function PestScoutingModal({
                           />
                           <button 
                             onClick={() => setSelectedImages(prev => prev.filter((_, i) => i !== idx))}
-                            className="absolute top-2 right-2 p-1.5 bg-black/50 backdrop-blur-md rounded-full text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-500"
+                            aria-label="Remove image"
+                            className="absolute top-2 right-2 p-2 bg-black/60 backdrop-blur-md rounded-full text-white opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-red-500"
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       ))}
                       <button 
                         onClick={() => fileInputRef.current?.click()}
-                        className="aspect-square border-2 border-dashed border-black/10 rounded-sm flex flex-col items-center justify-center gap-2 hover:bg-black/5 transition-all text-black/40"
+                        className="aspect-square border-2 border-dashed border-black/10 rounded-xl flex flex-col items-center justify-center gap-2 hover:bg-black/5 transition-all text-black/40"
                       >
                         <Upload className="w-5 h-5" />
                         <span className="text-[10px] uppercase tracking-widest font-bold">Add More</span>
@@ -199,20 +201,20 @@ export default function PestScoutingModal({
                       </button>
                     </div>
                     
-                    <div className="flex flex-col items-center gap-6">
-                      <div className="flex items-center justify-center gap-4">
+                    <div className="flex flex-col items-center gap-4 sm:gap-6">
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 sm:gap-4 w-full sm:w-auto">
                         <button 
                           onClick={() => setSelectedImages([])}
-                          className="px-6 py-3 border border-black/10 text-[10px] uppercase tracking-widest font-bold hover:bg-black/5 transition-all"
+                          className="min-h-[44px] px-6 py-3 border border-black/10 rounded-xl text-[10px] uppercase tracking-widest font-bold hover:bg-black/5 transition-all"
                         >
                           Clear All
                         </button>
                         <button 
                           onClick={startAnalysis}
-                          className="px-8 py-3 bg-[#2D4635] text-white text-[10px] uppercase tracking-widest font-bold shadow-xl hover:bg-emerald-900 transition-all flex items-center gap-3"
+                          className="min-h-[44px] px-6 sm:px-8 py-3 bg-[#2D4635] text-white rounded-xl text-[10px] uppercase tracking-widest font-bold shadow-xl hover:bg-emerald-900 transition-all flex items-center justify-center gap-3"
                         >
                           Identify Pest Specimen(s)
-                          <Bug className="w-4 h-4" />
+                          <Bug className="w-4 h-4 shrink-0" />
                         </button>
                       </div>
 
@@ -318,9 +320,9 @@ export default function PestScoutingModal({
                 animate={{ opacity: 1, y: 0 }}
                 className="space-y-8"
               >
-                <div className="flex items-start gap-6">
-                  <div className="w-32 flex flex-col gap-2 shrink-0">
-                    <div className="w-32 h-32 rounded-sm overflow-hidden shadow-xl border border-black/10">
+                <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-6">
+                  <div className="w-24 sm:w-32 flex flex-col gap-2 shrink-0">
+                    <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-xl overflow-hidden shadow-xl border border-black/10">
                       <img 
                         src={selectedImages[0]?.preview} 
                         alt="Sample" 
@@ -333,22 +335,22 @@ export default function PestScoutingModal({
                       </p>
                     )}
                   </div>
-                  <div className="flex-1 pt-2">
+                  <div className="flex-1 pt-0 sm:pt-2 min-w-0">
                     <div className={`flex items-center gap-2 mb-1 ${(DIAGNOSIS_THEMES[analysisResult.diagnosisType as keyof typeof DIAGNOSIS_THEMES] || DIAGNOSIS_THEMES.unknown).color}`}>
                       {(DIAGNOSIS_THEMES[analysisResult.diagnosisType as keyof typeof DIAGNOSIS_THEMES] || DIAGNOSIS_THEMES.unknown).icon}
                       <span className="text-[10px] uppercase tracking-widest font-bold">
                         {(DIAGNOSIS_THEMES[analysisResult.diagnosisType as keyof typeof DIAGNOSIS_THEMES] || DIAGNOSIS_THEMES.unknown).label}
                       </span>
                     </div>
-                    <h3 className="font-serif text-3xl italic text-[#1A1A1A] leading-tight">{analysisResult.name}</h3>
+                    <h3 className="font-serif text-2xl sm:text-3xl italic text-[#1A1A1A] leading-tight">{analysisResult.name}</h3>
                     <p className="text-sm text-black/40 font-serif italic mt-1">{analysisResult.scientificName}</p>
                     
-                    <div className="mt-4 flex flex-wrap items-center gap-3">
-                      <div className="px-3 py-1 bg-emerald-100 text-emerald-800 text-[10px] uppercase tracking-widest font-bold rounded-sm">
+                    <div className="mt-3 sm:mt-4 flex flex-wrap items-center gap-2 sm:gap-3">
+                      <div className="px-3 py-1 bg-emerald-100 text-emerald-800 text-[10px] uppercase tracking-widest font-bold rounded-lg">
                         Confidence: {(analysisResult.confidence * 100).toFixed(0)}%
                       </div>
                       {analysisResult.urgentAction && (
-                        <div className="px-3 py-1 bg-red-100 text-red-800 text-[10px] uppercase tracking-widest font-bold rounded-sm flex items-center gap-2">
+                        <div className="px-3 py-1 bg-red-100 text-red-800 text-[10px] uppercase tracking-widest font-bold rounded-lg flex items-center gap-2">
                           <ShieldAlert className="w-3 h-3" />
                           Urgent Priority
                         </div>

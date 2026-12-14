@@ -23,13 +23,13 @@
   "plugins": {
     "SplashScreen": {
       "launchShowDuration": 1600,
-      "backgroundColor": "#1F3A2B",
+      "backgroundColor": "#1B4324",
       "showSpinner": false,
       "androidScaleType": "CENTER_CROP"
     },
     "StatusBar": {
       "style": "DARK",
-      "backgroundColor": "#1F3A2B"
+      "backgroundColor": "#1B4324"
     }
   }
 }

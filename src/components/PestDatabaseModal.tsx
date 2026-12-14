@@ -561,7 +561,7 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 min-[390px]:p-4 pt-safe pb-safe">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -574,27 +574,36 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
             initial={{ opacity: 0, scale: 0.9, y: 30 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.9, y: 30 }}
-            className="relative w-full max-w-6xl bg-[#FAF9F6] rounded-sm shadow-2xl overflow-hidden flex flex-col md:flex-row h-[90vh]"
+            className="relative w-full max-w-6xl bg-[#FAF9F6] rounded-2xl shadow-2xl overflow-hidden flex flex-col md:flex-row h-[92dvh]"
           >
             {/* Left Sidebar - Search & List */}
-            <div className="w-full md:w-96 bg-[#2D4635] text-white p-8 flex flex-col border-r border-white/10">
-              <div className="mb-8">
-                <div className="flex items-center gap-3 mb-6">
-                  <Bug className="w-6 h-6 text-emerald-400" />
-                  <h2 className="font-serif text-2xl italic tracking-tight">Pest Archive</h2>
+            <div className="w-full md:w-96 max-h-[42dvh] md:max-h-none bg-[#2D4635] text-white p-4 min-[390px]:p-5 md:p-8 flex flex-col border-b md:border-b-0 md:border-r border-white/10 shrink-0 min-h-0">
+              <div className="mb-3 md:mb-6 shrink-0">
+                <div className="flex items-center justify-between mb-3 md:mb-6">
+                  <div className="flex items-center gap-2.5 md:gap-3">
+                    <Bug className="w-5 h-5 md:w-6 md:h-6 text-emerald-400" />
+                    <h2 className="font-serif text-xl min-[390px]:text-2xl italic tracking-tight">Pest Archive</h2>
+                  </div>
+                  <button
+                    onClick={onClose}
+                    aria-label="Close Pest Archive"
+                    className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center -mr-1.5 text-white/70 hover:text-white rounded-full hover:bg-white/10 transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
                 
-                <div className="mb-4">
-                  <p className="text-[8px] uppercase tracking-widest font-bold text-white/30 mb-3">Filter by Distribution</p>
-                  <div className="flex flex-wrap gap-2">
+                <div className="mb-2.5 md:mb-4">
+                  <p className="text-[8px] uppercase tracking-widest font-bold text-white/30 mb-1.5 md:mb-3">Filter by Distribution</p>
+                  <div className="flex flex-nowrap md:flex-wrap gap-1.5 md:gap-2 overflow-x-auto no-scrollbar pb-1 md:pb-0">
                     {distributionTypes.map(dist => (
                       <button
                         key={dist}
                         onClick={() => setSelectedDistribution(dist)}
-                        className={`px-2.5 py-1 text-[7px] uppercase tracking-widest font-bold rounded-sm border transition-all ${
+                        className={`shrink-0 px-2.5 py-1 text-[8px] uppercase tracking-widest font-bold rounded-lg border transition-all ${
                           selectedDistribution === dist
-                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-md transform translate-y-[-1px]'
-                            : 'bg-white/5 border-white/10 text-white/40 hover:border-white/20 hover:text-white/60'
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-md'
+                            : 'bg-white/5 border-white/10 text-white/50 hover:border-white/20 hover:text-white/75'
                         }`}
                       >
                         {dist}
@@ -603,17 +612,17 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
                   </div>
                 </div>
 
-                <div className="mb-6">
-                  <p className="text-[8px] uppercase tracking-widest font-bold text-white/30 mb-3">Filter by Category</p>
-                  <div className="flex flex-wrap gap-2">
+                <div className="mb-2.5 md:mb-5">
+                  <p className="text-[8px] uppercase tracking-widest font-bold text-white/30 mb-1.5 md:mb-3">Filter by Category</p>
+                  <div className="flex flex-nowrap md:flex-wrap gap-1.5 md:gap-2 overflow-x-auto no-scrollbar pb-1 md:pb-0">
                     {categories.map(cat => (
                       <button
                         key={cat}
                         onClick={() => setSelectedCategory(cat)}
-                        className={`px-3 py-1.5 text-[8px] uppercase tracking-widest font-bold rounded-sm border transition-all ${
+                        className={`shrink-0 px-2.5 md:px-3 py-1 md:py-1.5 text-[8px] uppercase tracking-widest font-bold rounded-lg border transition-all ${
                           selectedCategory === cat
-                            ? 'bg-emerald-400 text-[#2D4635] border-emerald-400 shadow-md translate-y-[-1px]'
-                            : 'bg-white/5 border-white/10 text-white/40 hover:border-white/20 hover:text-white/60'
+                            ? 'bg-emerald-400 text-[#2D4635] border-emerald-400 shadow-md'
+                            : 'bg-white/5 border-white/10 text-white/50 hover:border-white/20 hover:text-white/75'
                         }`}
                       >
                         {cat}
@@ -622,20 +631,20 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
                   </div>
                 </div>
 
-                <div className="relative group/search mb-6">
-                  <Search className={`absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors duration-200 ${isSearching ? 'text-emerald-300 animate-pulse' : 'text-white/65 group-focus-within/search:text-emerald-300'}`} />
+                <div className="relative group/search">
+                  <Search className={`absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors duration-200 ${isSearching ? 'text-emerald-300 animate-pulse' : 'text-emerald-200/80 group-focus-within/search:text-emerald-300'}`} />
                   <input 
                     type="text"
                     placeholder="Search pest records..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    className="w-full bg-white/12 border-[1.5px] border-white/30 hover:border-white/50 focus:border-emerald-300 focus:ring-4 focus:ring-emerald-400/20 rounded-xl py-2.5 pl-10 pr-10 text-sm text-white outline-none transition-all placeholder:text-white/55"
+                    className="w-full bg-[#1B3325]/85 border-2 border-emerald-300/45 hover:border-emerald-300/75 focus:border-emerald-300 focus:ring-4 focus:ring-emerald-400/25 shadow-[0_2px_10px_rgba(0,0,0,0.18)] rounded-xl py-2 md:py-2.5 pl-10 pr-10 text-sm text-white outline-none focus:outline-none focus-visible:outline-none transition-all placeholder:text-white/60"
                   />
                   {searchTerm && (
                     <button 
                       onClick={() => setSearchTerm('')}
                       aria-label="Clear search"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-white/15 rounded-full transition-colors text-white/70 hover:text-white"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-white/15 rounded-full transition-colors text-white/75 hover:text-white"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -686,7 +695,7 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
             </div>
 
             {/* Right Pane - Details */}
-            <div className="flex-1 bg-white overflow-y-auto custom-scrollbar p-8 md:p-16">
+            <div className="flex-1 bg-white overflow-y-auto custom-scrollbar p-4 min-[390px]:p-5 sm:p-6 md:p-12 min-h-0">
               {selectedPest ? (
                 <motion.div
                   key={selectedPest.id}
@@ -694,18 +703,18 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
                   animate={{ opacity: 1, x: 0 }}
                   className="max-w-3xl"
                 >
-                  <div className="flex justify-between items-start mb-12">
+                  <div className="flex justify-between items-start mb-6 md:mb-12">
                     <div>
-                      <span className="text-[10px] uppercase tracking-[0.3em] font-bold text-black/30 block mb-2">Subject Dossier</span>
-                      <h3 className="font-serif text-5xl italic text-[#2D4635] mb-2">{selectedPest.name}</h3>
-                      <p className="text-lg font-serif italic text-black/40">{selectedPest.scientificName}</p>
+                      <span className="text-[10px] uppercase tracking-[0.3em] font-bold text-black/30 block mb-1.5 md:mb-2">Subject Dossier</span>
+                      <h3 className="font-serif text-3xl min-[390px]:text-4xl md:text-5xl italic text-[#2D4635] mb-1.5 md:mb-2">{selectedPest.name}</h3>
+                      <p className="text-base md:text-lg font-serif italic text-black/40">{selectedPest.scientificName}</p>
                     </div>
-                    <button onClick={onClose} className="p-2 hover:bg-black/5 rounded-full transition-colors">
-                      <X className="w-8 h-8 text-black/10" />
+                    <button onClick={onClose} aria-label="Close" className="hidden md:flex min-w-[40px] min-h-[40px] items-center justify-center hover:bg-black/5 rounded-full transition-colors">
+                      <X className="w-7 h-7 text-black/25" />
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-12 mb-16">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-12 mb-10 md:mb-16">
                     <section className="space-y-6">
                       <div>
                         <h4 className="flex items-center gap-2 text-[10px] uppercase tracking-widest font-bold text-black/30 mb-4">
@@ -868,10 +877,10 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
                       </div>
                     </div>
 
-                    <div className="pt-12 flex justify-center">
+                    <div className="pt-8 md:pt-12 flex justify-center">
                       <button 
                         onClick={() => onSelectPest(`Retrieve detailed eradication plan and sustainable management practices for ${selectedPest.name} (${selectedPest.scientificName}).`)}
-                        className="flex items-center gap-3 px-10 py-4 bg-[#2D4635] text-white rounded-sm hover:translate-y-[-2px] hover:shadow-xl transition-all group"
+                        className="w-full sm:w-auto min-h-[46px] flex items-center justify-center gap-3 px-8 sm:px-10 py-3.5 sm:py-4 bg-[#2D4635] text-white rounded-xl hover:translate-y-[-2px] hover:shadow-xl transition-all group"
                       >
                         <span className="text-[10px] font-bold tracking-[0.2em] uppercase">Consult Intelligence</span>
                         <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
@@ -880,11 +889,11 @@ export default function PestDatabaseModal({ isOpen, onClose, onSelectPest, initi
                   </div>
                 </motion.div>
               ) : (
-                <div className="h-full flex flex-col items-center justify-center opacity-20 text-center space-y-6">
-                  <Bug className="w-24 h-24" />
+                <div className="h-full flex flex-col items-center justify-center opacity-25 text-center space-y-4 md:space-y-6 py-8">
+                  <Bug className="w-16 h-16 md:w-24 md:h-24" />
                   <div>
-                    <h3 className="font-serif text-3xl italic">Select a record</h3>
-                    <p className="text-xs uppercase tracking-widest font-bold mt-2">To view specialized mitigation protocols</p>
+                    <h3 className="font-serif text-2xl md:text-3xl italic">Select a record</h3>
+                    <p className="text-[10px] md:text-xs uppercase tracking-widest font-bold mt-2">To view specialized mitigation protocols</p>
                   </div>
                 </div>
               )}

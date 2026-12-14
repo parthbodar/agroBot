@@ -44,6 +44,7 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          npx --yes @capacitor/assets generate --android --iconBackgroundColor '#148008' --splashBackgroundColor '#F6F9F2'
           npx cap sync android
 
       - name: Compile Android Debug APK
@@ -89,6 +90,7 @@ jobs:
           if [ ! -d "ios" ]; then
             npx cap add ios
           fi
+          npx --yes @capacitor/assets generate --ios --iconBackgroundColor '#148008' --splashBackgroundColor '#F6F9F2'
           npx cap sync ios
 
       - name: Install CocoaPods (if Podfile present)

@@ -22,8 +22,22 @@ export interface ChatMessagePayload {
   }[];
 }
 
+export interface LiveLocationPayload {
+  latitude: number;
+  longitude: number;
+  accuracy?: number | null;
+  formattedAddress?: string;
+  locality?: string;
+  region?: string;
+  country?: string;
+  placeId?: string;
+  updatedAt?: string;
+}
+
 export interface UserProfilePayload {
   location?: string;
+  locationPermission?: "prompt" | "granted" | "denied";
+  liveLocation?: LiveLocationPayload | null;
   typicalCrops?: string;
   farmingPractices?: string;
   weatherPatterns?: string;
@@ -155,7 +169,7 @@ Provide your response in the following JSON format:
 }
 
 User Farm Profile:
-- Location: ${userProfile?.location || "Unknown"}
+- Location: ${userProfile?.location || "Unknown"}${userProfile?.liveLocation ? `\n- Live GPS Coordinates: ${userProfile.liveLocation.latitude.toFixed(4)}, ${userProfile.liveLocation.longitude.toFixed(4)}${userProfile.liveLocation.region ? ` (${userProfile.liveLocation.locality ? `${userProfile.liveLocation.locality}, ` : ""}${userProfile.liveLocation.region}${userProfile.liveLocation.country ? `, ${userProfile.liveLocation.country}` : ""})` : ""}` : ""}
 - Crops: ${userProfile?.typicalCrops || "Unknown"}
 - Farming Practices: ${userProfile?.farmingPractices || "Unknown"}
 - Soil Type: ${userProfile?.soilType || "Unknown"}
@@ -259,6 +273,7 @@ export async function sendMessageServer(
   if (userProfile) {
     contextualInstruction += `\n\nUSER ENVIRONMENTAL CONTEXT:
 - Location: ${userProfile.location || "Not Specified"}
+${userProfile.liveLocation ? `- Live GPS Coordinates: ${userProfile.liveLocation.latitude.toFixed(4)}, ${userProfile.liveLocation.longitude.toFixed(4)}${userProfile.liveLocation.formattedAddress ? ` (${userProfile.liveLocation.formattedAddress})` : ""}` : ""}
 - Typical Crops: ${userProfile.typicalCrops || "Not Specified"}
 - Farming Practices: ${userProfile.farmingPractices || "Traditional / Sustainable"}
 ${userProfile.weatherPatterns ? `- Weather/Climate Patterns: ${userProfile.weatherPatterns}` : ""}

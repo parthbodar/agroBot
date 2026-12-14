@@ -422,7 +422,7 @@ export default function CropCalendarModal({ isOpen, onClose, onQueryCrop, favori
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 min-[390px]:p-4 pt-safe pb-safe">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -435,18 +435,22 @@ export default function CropCalendarModal({ isOpen, onClose, onQueryCrop, favori
             initial={{ opacity: 0, scale: 0.9, rotateX: 10, y: 30 }}
             animate={{ opacity: 1, scale: 1, rotateX: 0, y: 0 }}
             exit={{ opacity: 0, scale: 0.9, rotateX: 10, y: 30 }}
-            className="relative w-full max-w-5xl bg-[#FAF9F6] rounded-sm shadow-[0_50px_100px_-20px_rgba(0,0,0,0.5)] flex flex-col md:flex-row max-h-[90vh] overflow-hidden"
+            className="relative w-full max-w-5xl bg-[#FAF9F6] rounded-2xl shadow-[0_50px_100px_-20px_rgba(0,0,0,0.5)] flex flex-col md:flex-row max-h-[92dvh] overflow-hidden"
           >
             {/* Left Rail - Selection */}
-            <div className="w-full md:w-80 bg-[#2D4635] p-6 md:p-8 text-white flex flex-col border-r border-white/10 shrink-0 overflow-y-auto hide-scrollbar">
-              <div className="mb-8 md:mb-12">
-                <div className="flex items-center justify-between mb-6 md:hidden">
-                  <div className="flex items-center gap-3">
-                    <Calendar className="w-6 h-6 text-emerald-400" />
-                    <h2 className="font-serif text-2xl italic tracking-tight">Crops</h2>
+            <div className="w-full md:w-80 bg-[#2D4635] p-4 min-[390px]:p-5 md:p-8 text-white flex flex-col border-b md:border-b-0 md:border-r border-white/10 shrink-0 overflow-y-auto hide-scrollbar">
+              <div className="mb-3 md:mb-12">
+                <div className="flex items-center justify-between mb-1 md:hidden">
+                  <div className="flex items-center gap-2.5">
+                    <Calendar className="w-5 h-5 text-emerald-400" />
+                    <h2 className="font-serif text-xl min-[390px]:text-2xl italic tracking-tight">Crop Chronos</h2>
                   </div>
-                  <button onClick={onClose} className="p-2 -mr-2 text-white/50">
-                    <X className="w-6 h-6" />
+                  <button
+                    onClick={onClose}
+                    aria-label="Close Crop Calendar"
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center -mr-1.5 text-white/70 hover:text-white rounded-full hover:bg-white/10 transition-colors"
+                  >
+                    <X className="w-5 h-5" />
                   </button>
                 </div>
                 
@@ -460,21 +464,21 @@ export default function CropCalendarModal({ isOpen, onClose, onQueryCrop, favori
                 </p>
               </div>
 
-              <nav className="flex md:flex-col gap-3 md:gap-4 overflow-x-auto md:overflow-y-auto pb-4 md:pb-0 no-scrollbar">
+              <nav className="flex md:flex-col gap-2.5 md:gap-4 overflow-x-auto md:overflow-y-auto pb-1 md:pb-0 no-scrollbar">
                 {CROPS.map((crop) => (
                   <motion.div
                     key={crop.id}
                     whileHover={{ x: 5 }}
                     onClick={() => setSelectedCropId(crop.id)}
-                    className={`cursor-pointer p-4 border rounded-sm transition-all group shrink-0 w-48 md:w-full ${
+                    className={`cursor-pointer p-3 md:p-4 border rounded-xl transition-all group shrink-0 w-36 min-[390px]:w-44 md:w-full ${
                       selectedCropId === crop.id 
                         ? 'bg-emerald-400/20 border-emerald-400/50' 
                         : 'bg-white/5 border-white/10 hover:bg-white/10'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-sm font-serif italic whitespace-nowrap">{crop.name}</span>
-                      {selectedCropId === crop.id && <motion.div layoutId="active-indicator" className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />}
+                    <div className="flex items-center justify-between mb-1 gap-2">
+                      <span className="text-sm font-serif italic whitespace-nowrap truncate">{crop.name}</span>
+                      {selectedCropId === crop.id && <motion.div layoutId="active-indicator" className="w-1.5 h-1.5 bg-emerald-400 rounded-full shrink-0" />}
                     </div>
                     <span className="text-[8px] uppercase tracking-[0.2em] opacity-40 block truncate">{crop.scientificName}</span>
                   </motion.div>
@@ -482,7 +486,7 @@ export default function CropCalendarModal({ isOpen, onClose, onQueryCrop, favori
               </nav>
 
               <div className="hidden md:block mt-auto pt-12">
-                <div className="p-6 bg-black/20 rounded-sm border border-white/5 space-y-4">
+                <div className="p-6 bg-black/20 rounded-xl border border-white/5 space-y-4">
                   <div className="flex items-center gap-2">
                     <Info className="w-3 h-3 text-emerald-400" />
                     <span className="text-[9px] uppercase tracking-widest opacity-60">Agronomic Insight</span>
@@ -495,22 +499,22 @@ export default function CropCalendarModal({ isOpen, onClose, onQueryCrop, favori
             </div>
 
             {/* Right Side - Visualization */}
-            <div className="flex-1 p-6 md:p-12 flex flex-col bg-white overflow-y-auto">
-              <div className="flex items-start justify-between mb-8">
+            <div className="flex-1 p-4 min-[390px]:p-5 sm:p-6 md:p-10 flex flex-col bg-white overflow-y-auto min-h-0">
+              <div className="flex items-start justify-between mb-5 md:mb-8">
                 <div>
-                  <h3 className="text-[10px] uppercase tracking-[0.3em] font-bold text-black/30 mb-2">Detailed View</h3>
-                  <div className="flex flex-wrap items-baseline gap-2 md:gap-4 mb-2">
-                    <h4 className="font-serif text-3xl md:text-4xl italic text-[#2D4635]">{selectedCrop.name}</h4>
+                  <h3 className="text-[10px] uppercase tracking-[0.3em] font-bold text-black/30 mb-1.5 md:mb-2">Detailed View</h3>
+                  <div className="flex flex-wrap items-baseline gap-2 md:gap-4 mb-1.5 md:mb-2">
+                    <h4 className="font-serif text-2xl min-[390px]:text-3xl md:text-4xl italic text-[#2D4635]">{selectedCrop.name}</h4>
                     {selectedVariety && (
-                      <span className="text-lg md:text-xl font-serif italic text-emerald-600">— {selectedVariety.name}</span>
+                      <span className="text-base min-[390px]:text-lg md:text-xl font-serif italic text-emerald-600">— {selectedVariety.name}</span>
                     )}
                   </div>
-                  <p className="text-sm text-black/50 font-serif italic max-w-lg">
+                  <p className="text-xs sm:text-sm text-black/50 font-serif italic max-w-lg">
                     {selectedVariety?.description || selectedCrop.description}
                   </p>
                 </div>
-                <button onClick={onClose} className="hidden md:block p-2 hover:bg-black/5 rounded-full transition-colors">
-                  <X className="w-6 h-6 text-black/20" />
+                <button onClick={onClose} aria-label="Close" className="hidden md:flex min-w-[40px] min-h-[40px] items-center justify-center hover:bg-black/5 rounded-full transition-colors">
+                  <X className="w-6 h-6 text-black/30" />
                 </button>
               </div>
 
@@ -556,31 +560,32 @@ export default function CropCalendarModal({ isOpen, onClose, onQueryCrop, favori
 
               {/* Active Monitoring Section */}
               {activeTrack && (
-                <div className="mb-10 grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="col-span-1 md:col-span-2 p-6 bg-emerald-50/50 border border-emerald-100 rounded-sm shadow-sm">
-                    <div className="flex items-center justify-between mb-6">
+                <div className="mb-6 md:mb-10 grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="col-span-1 md:col-span-2 p-4 sm:p-6 bg-emerald-50/50 border border-emerald-100 rounded-xl shadow-sm">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
                       <div className="flex items-center gap-2 text-emerald-800">
                         <TrendingUp className="w-4 h-4" />
                         <span className="text-[10px] uppercase tracking-widest font-bold">Active Growth Monitor</span>
                       </div>
                       {!activeTrack.plantingDate ? (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                            <input 
                              type="date" 
-                             className="text-[10px] bg-white border border-emerald-200 px-2 py-1 rounded-sm focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                             className="text-xs sm:text-[10px] bg-white border border-emerald-200 px-2.5 py-1.5 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500"
                              onChange={(e) => onUpdateTrack(activeTrack.id, { plantingDate: e.target.value })}
                            />
                            <span className="text-[9px] text-emerald-600 font-bold uppercase tracking-tighter">Set Planting Date</span>
                         </div>
                       ) : (
                         <div className="flex items-center gap-4">
-                           <div className="text-right">
+                           <div className="sm:text-right">
                              <p className="text-[8px] uppercase tracking-widest text-emerald-600/60 font-bold">Planted On</p>
                              <p className="text-xs font-serif italic text-emerald-900">{new Date(activeTrack.plantingDate).toLocaleDateString()}</p>
                            </div>
                            <button 
                              onClick={() => onUpdateTrack(activeTrack.id, { plantingDate: undefined })}
-                             className="p-1.5 hover:bg-emerald-100 rounded-full text-emerald-600 transition-colors"
+                             aria-label="Reset planting date"
+                             className="p-2 hover:bg-emerald-100 rounded-full text-emerald-600 transition-colors"
                            >
                              <Calendar className="w-3.5 h-3.5" />
                            </button>
@@ -652,7 +657,7 @@ export default function CropCalendarModal({ isOpen, onClose, onQueryCrop, favori
               )}
 
               {/* Timeline Grid */}
-              <div className="relative mb-12 md:mb-16">
+              <div className="relative mb-8 md:mb-14">
                 <div className="overflow-x-auto custom-scrollbar pb-4 md:pb-0">
                   <div className="min-w-[500px]">
                     <div className="grid grid-cols-12 gap-1 border-b border-black/5 pb-2 mb-4">

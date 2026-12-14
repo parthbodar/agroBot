@@ -28,8 +28,24 @@ export interface ChatMessage {
   timestamp: number;
 }
 
+export type LocationPermissionState = "prompt" | "granted" | "denied";
+
+export interface LiveLocationData {
+  latitude: number;
+  longitude: number;
+  accuracy?: number | null;
+  formattedAddress?: string;
+  locality?: string;
+  region?: string;
+  country?: string;
+  placeId?: string;
+  updatedAt: string;
+}
+
 export interface UserProfile {
   location: string;
+  locationPermission?: LocationPermissionState;
+  liveLocation?: LiveLocationData | null;
   typicalCrops: string;
   farmingPractices: string;
   weatherPatterns?: string;
@@ -38,8 +54,28 @@ export interface UserProfile {
   nearbyFlora?: string;
 }
 
+const DEFAULT_NATIVE_API_BASE =
+  'https://ais-pre-qv2pckyj636cn5iic2kml3-787783873468.asia-southeast1.run.app';
+
+export function resolveApiUrl(path: string): string {
+  const configuredBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configuredBase) {
+    return `${configuredBase}${path}`;
+  }
+  const win = typeof window !== 'undefined' ? (window as any) : null;
+  const isCapacitorNative =
+    Boolean(win?.Capacitor?.isNativePlatform?.()) ||
+    (typeof window !== 'undefined' &&
+      (window.location.protocol === 'capacitor:' || window.location.protocol === 'ionic:'));
+
+  if (isCapacitorNative) {
+    return `${DEFAULT_NATIVE_API_BASE}${path}`;
+  }
+  return path;
+}
+
 async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetch(resolveApiUrl(url), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

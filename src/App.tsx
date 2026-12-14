@@ -9,7 +9,7 @@ import { AuthPage } from './components/AuthPage';
 import { AgroBotLogoMark } from './components/AuthArtwork';
 import { OfflineIndicator } from './components/MobileApkModal';
 import { auth, onAuthStateChanged, User } from './services/firebase';
-import { Loader2, AlertCircle, RefreshCw } from 'lucide-react';
+import { Loader2, AlertCircle, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface ErrorBoundaryState {
@@ -18,9 +18,11 @@ interface ErrorBoundaryState {
 }
 
 class ErrorBoundary extends React.Component<{ children: React.ReactNode }, ErrorBoundaryState> {
+  public state: ErrorBoundaryState = { hasError: false, errorMessage: '' };
+  public declare props: Readonly<{ children: React.ReactNode }>;
+
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
@@ -69,6 +71,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -78,9 +81,15 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    const handleQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+  }, []);
+
   if (loading) {
     return (
-      <div className="h-screen w-full flex flex-col items-center justify-center bg-[#F8FAF6]">
+      <div className="h-[100dvh] w-full flex flex-col items-center justify-center bg-[#F8FAF6] pt-safe pb-safe">
         <motion.div
           animate={{ scale: [1, 1.05, 1] }}
           transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
@@ -95,14 +104,45 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="h-screen w-full overflow-hidden selection:bg-emerald-100 selection:text-emerald-900">
-        <AnimatePresence mode="wait">
-          {!user ? (
-            <AuthPage key="auth" onSuccess={() => {}} />
-          ) : (
-            <ChatInterface key="chat" />
-          )}
-        </AnimatePresence>
+      <div className="h-[100dvh] w-full overflow-hidden selection:bg-emerald-100 selection:text-emerald-900 flex flex-col">
+        {gmpQuotaExceeded && (
+          <div
+            role="alert"
+            className="sticky top-0 z-50 w-full bg-amber-50 border-b border-amber-300 text-amber-950 px-3 py-2 text-xs flex items-center justify-between gap-2 pt-safe shrink-0"
+          >
+            <div className="flex items-start sm:items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+              <p className="leading-snug">
+                This app uses a free Google Maps Platform demo key with limited daily quota, which has been reached. To continue without interruption, connect your own Google Cloud project with a Google Maps API key.{' '}
+                <a
+                  href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold underline text-amber-900 hover:text-amber-700"
+                >
+                  Learn more
+                </a>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setGmpQuotaExceeded(false)}
+              aria-label="Dismiss quota notice"
+              className="p-1 rounded-md hover:bg-amber-200/60 text-amber-800 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+        <div className="flex-1 min-h-0 w-full overflow-hidden">
+          <AnimatePresence mode="wait">
+            {!user ? (
+              <AuthPage key="auth" onSuccess={() => {}} />
+            ) : (
+              <ChatInterface key="chat" />
+            )}
+          </AnimatePresence>
+        </div>
         <OfflineIndicator />
       </div>
     </ErrorBoundary>

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   X, 
@@ -28,6 +28,7 @@ interface ExpertConsultationModalProps {
   sessionHistory?: string;
   attachedImages?: string[];
   diagnosticSummary?: any;
+  defaultLocation?: string;
 }
 
 export default function ExpertConsultationModal({ 
@@ -36,21 +37,30 @@ export default function ExpertConsultationModal({
   sessionTitle,
   sessionHistory,
   attachedImages = [],
-  diagnosticSummary
+  diagnosticSummary,
+  defaultLocation = ''
 }: ExpertConsultationModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     cropType: '',
-    location: '',
+    location: defaultLocation,
     summary: '',
     priority: 'Standard'
   });
 
+  useEffect(() => {
+    if (isOpen && defaultLocation && !formData.location.trim()) {
+      setFormData((prev) => ({ ...prev, location: defaultLocation }));
+    }
+  }, [isOpen, defaultLocation]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     if (!auth.currentUser) {
-      alert("Sign in required to submit dossiers.");
+      setSubmitError("Sign in is required to submit consultation dossiers.");
       return;
     }
 
@@ -85,32 +95,33 @@ export default function ExpertConsultationModal({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 bg-[#2D4635]/40 backdrop-blur-md z-[100] flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-[#2D4635]/40 backdrop-blur-md z-[100] flex items-center justify-center p-2.5 min-[390px]:p-4 pt-safe pb-safe">
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 20 }}
-          className="bg-[#FAF9F6] w-full max-w-2xl rounded-sm shadow-2xl overflow-hidden border border-black/10 flex flex-col max-h-[90vh]"
+          className="bg-[#FAF9F6] w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden border border-black/10 flex flex-col max-h-[92dvh]"
         >
           {/* Header */}
-          <div className="p-8 border-b border-black/5 bg-white flex justify-between items-start">
-            <div>
-              <div className="flex items-center gap-3 text-emerald-700 mb-2">
-                <UserCheck className="w-5 h-5" />
-                <span className="text-[10px] uppercase tracking-[0.3em] font-bold">Specialist Escalation</span>
+          <div className="p-4 min-[390px]:p-5 sm:p-6 md:p-8 border-b border-black/5 bg-white flex justify-between items-start gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 text-emerald-700 mb-1.5 md:mb-2">
+                <UserCheck className="w-4 h-4 md:w-5 md:h-5 shrink-0" />
+                <span className="text-[10px] uppercase tracking-[0.25em] font-bold">Specialist Escalation</span>
               </div>
-              <h2 className="font-serif text-3xl italic tracking-tight text-[#1A1A1A]">Consult human agronomist</h2>
-              <p className="text-xs text-black/40 mt-2 font-serif italic">Securely submit your query to our vetted agricultural expert network.</p>
+              <h2 className="font-serif text-xl min-[390px]:text-2xl md:text-3xl italic tracking-tight text-[#1A1A1A]">Consult human agronomist</h2>
+              <p className="text-xs text-black/40 mt-1.5 md:mt-2 font-serif italic">Securely submit your query to our vetted agricultural expert network.</p>
             </div>
             <button 
               onClick={onClose}
-              className="p-2 hover:bg-black/5 rounded-full transition-colors"
+              aria-label="Close Consultation Modal"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-black/5 rounded-full transition-colors -mr-1 shrink-0"
             >
               <X className="w-5 h-5 text-black/40" />
             </button>
           </div>
 
-          <div className="overflow-y-auto p-8 flex-1">
+          <div className="overflow-y-auto p-4 min-[390px]:p-5 sm:p-6 md:p-8 flex-1">
             {isSubmitted ? (
               <motion.div 
                 initial={{ opacity: 0, y: 10 }}
@@ -139,7 +150,13 @@ export default function ExpertConsultationModal({
                 </button>
               </motion.div>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-8">
+              <form onSubmit={handleSubmit} className="space-y-5 md:space-y-8">
+                {submitError && (
+                  <div className="p-3.5 bg-red-50 border border-red-100 rounded-xl flex items-start gap-3 text-red-800">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <p className="text-xs font-serif italic">{submitError}</p>
+                  </div>
+                )}
                 {/* Session Context */}
                 <div className="flex flex-col gap-4">
                   <div className="p-4 bg-black/5 rounded-sm border border-black/5 flex items-start gap-4">
@@ -216,8 +233,8 @@ export default function ExpertConsultationModal({
                   />
                 </div>
 
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pt-4">
-                  <div className="flex items-center gap-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 md:gap-6 pt-2 md:pt-4">
+                  <div className="flex flex-wrap items-center justify-between sm:justify-start gap-3 sm:gap-4">
                     <label className="text-[9px] uppercase tracking-widest font-bold text-black/40 whitespace-nowrap">Urgency Level</label>
                     <div className="flex gap-2">
                       {['Standard', 'Urgent'].map(p => (
@@ -225,7 +242,7 @@ export default function ExpertConsultationModal({
                           key={p}
                           type="button"
                           onClick={() => setFormData({...formData, priority: p})}
-                          className={`px-3 py-2 text-[8px] uppercase tracking-widest font-bold border transition-all rounded-sm ${
+                          className={`min-h-[38px] px-3.5 py-2 text-[9px] uppercase tracking-widest font-bold border transition-all rounded-lg ${
                             formData.priority === p 
                               ? 'bg-[#2D4635] text-white border-[#2D4635]' 
                               : 'bg-white text-black/40 border-black/10 hover:border-black/30'
@@ -239,7 +256,7 @@ export default function ExpertConsultationModal({
                   
                   <button
                     disabled={isSubmitting}
-                    className="flex-1 md:flex-none flex items-center justify-center gap-3 px-8 py-4 bg-[#2D4635] text-white text-[10px] uppercase tracking-widest font-bold rounded-sm shadow-xl hover:bg-emerald-900 transition-all disabled:opacity-50"
+                    className="w-full md:w-auto min-h-[46px] flex items-center justify-center gap-3 px-8 py-3.5 bg-[#2D4635] text-white text-[10px] uppercase tracking-widest font-bold rounded-xl shadow-xl hover:bg-emerald-900 transition-all disabled:opacity-50"
                   >
                     {isSubmitting ? (
                       <>

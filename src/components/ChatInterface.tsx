@@ -50,11 +50,28 @@ import {
   LogIn,
   LogOut,
   Image as ImageIcon,
-  ArrowDown
+  ArrowDown,
+  MapPin,
+  Navigation
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
-import { sendMessage, generateImage, summarizeText, ChatMessage, UserProfile, VisualSummary } from '../services/geminiService';
-import { PWAInstallButton } from './MobileApkModal';
+import {
+  sendMessage,
+  generateImage,
+  summarizeText,
+  ChatMessage,
+  UserProfile,
+  VisualSummary,
+  LiveLocationData,
+  LocationPermissionState,
+} from '../services/geminiService';
+import {
+  detectAndResolveLiveLocation,
+  watchDevicePosition,
+  reverseGeocodeCoords,
+  distanceMeters,
+  LocationDetectionError,
+} from '../services/locationService';
 import { jsPDF } from 'jspdf';
 import { nanoid } from 'nanoid';
 import { 
@@ -234,6 +251,7 @@ import ExpertConsultationModal from './ExpertConsultationModal';
 import PestScoutingModal from './PestScoutingModal';
 
 import UserProfileModal from './UserProfileModal';
+import LiveLocationModal from './LiveLocationModal';
 
 interface ChatSession {
   id: string;
@@ -375,6 +393,8 @@ export default function ChatInterface() {
   }, []);
   const [userProfile, setUserProfile] = useState<UserProfile>({
     location: "Not Specified",
+    locationPermission: "prompt",
+    liveLocation: null,
     typicalCrops: "Not Specified",
     farmingPractices: "Traditional / Sustainable",
     weatherPatterns: "Not Specified",
@@ -382,7 +402,15 @@ export default function ChatInterface() {
     waterSources: "Not Specified",
     nearbyFlora: "Not Specified"
   });
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
+  const [isDetectingLocation, setIsDetectingLocation] = useState(false);
+  const [isLiveTracking, setIsLiveTracking] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [locationPromptDismissed, setLocationPromptDismissed] = useState(false);
+  const stopLocationWatchRef = useRef<(() => void) | null>(null);
+  const lastTrackedRef = useRef<{ latitude: number; longitude: number; timestamp: number } | null>(null);
   const [selectedImages, setSelectedImages] = useState<{ data: string; mimeType: string; preview: string }[]>([]);
   const [isSoilModalOpen, setIsSoilModalOpen] = useState(false);
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false);
@@ -392,7 +420,6 @@ export default function ChatInterface() {
   const [initialPestId, setInitialPestId] = useState<string | null>(null);
   const [favoriteCrops, setFavoriteCrops] = useState<TrackedCrop[]>([]);
   const [favoriteTag, setFavoriteTag] = useState<string | null>(null);
-  const [weatherAlerts, setWeatherAlerts] = useState<WeatherAlert[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -429,59 +456,7 @@ export default function ChatInterface() {
     }
   }, [sessions, isLoading, currentSessionId]);
 
-  // Simulated Weather Alert Intelligence
-  useEffect(() => {
-    if (userProfile.location !== "Not Specified") {
-      const alerts: WeatherAlert[] = [];
-      const loc = userProfile.location.toLowerCase();
-      
-      // Logic for generating regional alerts
-      if (loc.includes('north') || loc.includes('uk') || loc.includes('europe') || loc.includes('canada')) {
-        alerts.push({
-          id: 'frost-01',
-          type: 'frost',
-          severity: 'warning',
-          message: 'Nocturnal Frost Risk',
-          impact: 'Predicted temperatures below 2°C. Vulnerable soft fruit blossoms require immediate protection.'
-        });
-      }
-
-      if (loc.includes('india') || loc.includes('africa') || loc.includes('australia') || loc.includes('texas')) {
-        alerts.push({
-          id: 'heat-01',
-          type: 'heatwave',
-          severity: 'critical',
-          message: 'Extreme Thermal Spike',
-          impact: 'Soil moisture depletion accelerating. Maize crops approaching permanent wilting point if not irrigated.'
-        });
-      }
-
-      if (loc.includes('coastal') || loc.includes('island') || loc.includes('florida') || loc.includes('asia')) {
-        alerts.push({
-          id: 'storm-01',
-          type: 'storm',
-          severity: 'critical',
-          message: 'Tropical Monsoon Inbound',
-          impact: 'Intense precipitation & high winds. Risk of lodging in grain crops; clear drainage channels.'
-        });
-      }
-
-      // Default advisory if no specific regional match but location is set
-      if (alerts.length === 0) {
-        alerts.push({
-          id: 'precip-01',
-          type: 'heavy-rain',
-          severity: 'info',
-          message: 'Precipitation Optimization',
-          impact: 'Stable rainfall expected. Adjust fertilizer application to minimize nutrient runoff.'
-        });
-      }
-      
-      setWeatherAlerts(alerts);
-    } else {
-      setWeatherAlerts([]);
-    }
-  }, [userProfile.location]);
+  // Weather alert strip hidden to keep chat viewport uncluttered on mobile and desktop
 
   const allAvailableTags = useMemo(() => {
     const tags = new Set<string>();
@@ -502,12 +477,21 @@ export default function ChatInterface() {
       setUser(currentUser);
       if (currentUser) {
         shouldSyncProfileRef.current = false;
+        setProfileLoaded(false);
         const profileRef = doc(db, 'users', currentUser.uid);
         getDoc(profileRef).then((docSnap) => {
           if (docSnap.exists()) {
             const data = docSnap.data();
+            const parsedPermission: LocationPermissionState =
+              data.locationPermission === 'granted' || data.locationPermission === 'denied'
+                ? data.locationPermission
+                : data.liveLocation
+                  ? 'granted'
+                  : 'prompt';
             setUserProfile({
               location: data.location || "Not Specified",
+              locationPermission: parsedPermission,
+              liveLocation: (data.liveLocation as LiveLocationData | null) || null,
               typicalCrops: data.typicalCrops || "Not Specified",
               farmingPractices: data.farmingPractices || "Traditional / Sustainable",
               weatherPatterns: data.weatherPatterns || "Not Specified",
@@ -519,11 +503,19 @@ export default function ChatInterface() {
               setFavoriteCrops(data.favoriteCrops);
             }
           }
+          setProfileLoaded(true);
         }).catch(err => {
+          setProfileLoaded(true);
           handleFirestoreError(err, OperationType.GET, `users/${currentUser.uid}`);
         });
       } else {
         shouldSyncProfileRef.current = false;
+        setProfileLoaded(false);
+        if (stopLocationWatchRef.current) {
+          stopLocationWatchRef.current();
+          stopLocationWatchRef.current = null;
+        }
+        setIsLiveTracking(false);
         setSessions([]);
         setCurrentSessionId(null);
       }
@@ -647,6 +639,8 @@ export default function ChatInterface() {
       const profileRef = doc(db, 'users', user.uid);
       setDoc(profileRef, {
         location: userProfile.location,
+        locationPermission: userProfile.locationPermission || 'prompt',
+        liveLocation: userProfile.liveLocation ?? null,
         typicalCrops: userProfile.typicalCrops,
         farmingPractices: userProfile.farmingPractices,
         weatherPatterns: userProfile.weatherPatterns || "Not Specified",
@@ -661,6 +655,149 @@ export default function ChatInterface() {
       localStorage.setItem('agrobot_favorites', JSON.stringify(favoriteCrops));
     }
   }, [user, userProfile, favoriteCrops]);
+
+  // Cleanup GPS watch on unmount
+  useEffect(() => {
+    return () => {
+      if (stopLocationWatchRef.current) {
+        stopLocationWatchRef.current();
+        stopLocationWatchRef.current = null;
+      }
+    };
+  }, []);
+
+  const persistLiveLocationUpdate = async (
+    permission: LocationPermissionState,
+    liveLoc: LiveLocationData | null,
+    shortLocationLabel?: string
+  ) => {
+    const nextLocation =
+      shortLocationLabel && shortLocationLabel.trim()
+        ? shortLocationLabel.trim()
+        : userProfile.location;
+
+    const updatedProfile: UserProfile = {
+      ...userProfile,
+      location: nextLocation,
+      locationPermission: permission,
+      liveLocation: liveLoc,
+    };
+
+    setUserProfile(updatedProfile);
+
+    if (user) {
+      const profileRef = doc(db, 'users', user.uid);
+      try {
+        await setDoc(
+          profileRef,
+          {
+            location: updatedProfile.location,
+            locationPermission: permission,
+            liveLocation: liveLoc,
+            typicalCrops: updatedProfile.typicalCrops || 'Not Specified',
+            farmingPractices: updatedProfile.farmingPractices || 'Traditional / Sustainable',
+            weatherPatterns: updatedProfile.weatherPatterns || 'Not Specified',
+            soilType: updatedProfile.soilType || 'Not Specified',
+            waterSources: updatedProfile.waterSources || 'Not Specified',
+            nearbyFlora: updatedProfile.nearbyFlora || 'Not Specified',
+            favoriteCrops,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+      }
+    }
+  };
+
+  const handleAllowAndDetectLocation = async () => {
+    setLocationError(null);
+    setIsDetectingLocation(true);
+    try {
+      const resolved = await detectAndResolveLiveLocation();
+      lastTrackedRef.current = {
+        latitude: resolved.liveLocation.latitude,
+        longitude: resolved.liveLocation.longitude,
+        timestamp: Date.now(),
+      };
+      await persistLiveLocationUpdate('granted', resolved.liveLocation, resolved.shortLocation);
+    } catch (err: any) {
+      const msg =
+        err instanceof LocationDetectionError
+          ? err.message
+          : 'Unable to detect your live location right now. Please check GPS permissions and try again.';
+      setLocationError(msg);
+      if (err instanceof LocationDetectionError && err.code === 'PERMISSION_DENIED') {
+        await persistLiveLocationUpdate('denied', null);
+      }
+    } finally {
+      setIsDetectingLocation(false);
+    }
+  };
+
+  const handleToggleLiveTracking = (enabled: boolean) => {
+    if (!enabled) {
+      if (stopLocationWatchRef.current) {
+        stopLocationWatchRef.current();
+        stopLocationWatchRef.current = null;
+      }
+      setIsLiveTracking(false);
+      return;
+    }
+
+    setLocationError(null);
+    setIsLiveTracking(true);
+    if (stopLocationWatchRef.current) {
+      stopLocationWatchRef.current();
+    }
+
+    stopLocationWatchRef.current = watchDevicePosition(
+      async (coords) => {
+        const now = Date.now();
+        const prev = lastTrackedRef.current;
+        if (prev) {
+          const elapsed = now - prev.timestamp;
+          const moved = distanceMeters(prev, coords);
+          if (elapsed < 15000 && moved < 50) {
+            return;
+          }
+        }
+        lastTrackedRef.current = {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          timestamp: now,
+        };
+        const resolved = await reverseGeocodeCoords(coords);
+        await persistLiveLocationUpdate('granted', resolved.liveLocation, resolved.shortLocation);
+      },
+      (err) => {
+        setLocationError(err.message);
+        if (err.code === 'PERMISSION_DENIED' || err.code === 'UNSUPPORTED') {
+          if (stopLocationWatchRef.current) {
+            stopLocationWatchRef.current();
+            stopLocationWatchRef.current = null;
+          }
+          setIsLiveTracking(false);
+        }
+      }
+    );
+  };
+
+  const handleRevokeAndClearLocation = async () => {
+    if (stopLocationWatchRef.current) {
+      stopLocationWatchRef.current();
+      stopLocationWatchRef.current = null;
+    }
+    setIsLiveTracking(false);
+    setLocationError(null);
+    lastTrackedRef.current = null;
+    await persistLiveLocationUpdate('denied', null, 'Not Specified');
+  };
+
+  const handleDeclineLocationForNow = () => {
+    setLocationPromptDismissed(true);
+  };
 
   const handleSaveUserProfile = (newProfile: UserProfile) => {
     shouldSyncProfileRef.current = true;
@@ -1065,7 +1202,7 @@ export default function ChatInterface() {
     const files = e.target.files;
     if (!files) return;
 
-    Array.from(files).forEach(file => {
+    (Array.from(files) as File[]).forEach((file) => {
       const reader = new FileReader();
       reader.onload = () => {
         const base64 = reader.result as string;
@@ -1160,22 +1297,22 @@ export default function ChatInterface() {
   };
 
   return (
-    <div className="flex h-screen w-full bg-[#F6F7F4] text-[#141E18] overflow-hidden">
+    <div className="flex h-[100dvh] w-full bg-[#F6F7F4] text-[#141E18] overflow-hidden">
       {/* Sidebar */}
       <AnimatePresence>
         {isSidebarOpen && (
           <motion.aside
-            initial={isMobile ? { x: -288 } : { opacity: 0 }}
+            initial={isMobile ? { x: -300 } : { opacity: 0 }}
             animate={isMobile ? { x: 0 } : { opacity: 1 }}
-            exit={isMobile ? { x: -288 } : { opacity: 0 }}
+            exit={isMobile ? { x: -300 } : { opacity: 0 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed inset-y-0 left-0 lg:relative flex flex-col bg-[#1B3325] text-white p-5 border-r border-black/15 z-[60] h-full shadow-2xl lg:shadow-none w-[280px] shrink-0"
+            className="fixed inset-y-0 left-0 lg:relative flex flex-col bg-[#1B3325] text-white px-4 py-4 min-[390px]:p-5 pt-safe pb-safe pl-safe border-r border-black/15 z-[60] h-full shadow-2xl lg:shadow-none w-[min(280px,84vw)] shrink-0"
           >
             {isMobile && (
               <button 
                 onClick={() => setIsSidebarOpen(false)}
                 aria-label="Close sidebar"
-                className="absolute right-3 top-3 p-2 text-white/75 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                className="absolute right-3 top-3 mt-[env(safe-area-inset-top,0px)] min-w-[44px] min-h-[44px] flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 rounded-xl transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1184,8 +1321,13 @@ export default function ChatInterface() {
             <div className="flex flex-col h-full min-h-0">
               <div className="mb-5 pt-1">
                 <div className="flex items-center gap-2.5 mb-4">
-                  <div className="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
-                    <Leaf className="w-5 h-5 text-emerald-300" />
+                  <div className="w-10 h-10 rounded-xl overflow-hidden bg-[#148008] ring-1 ring-emerald-300/35 shadow-sm shrink-0">
+                    <img
+                      src="/assets/aistudio/782091f1-4d37-4991-baa7-8bc3efa98469_f9808f18.png"
+                      alt="AgroBot"
+                      className="w-full h-full object-cover scale-[1.09]"
+                      draggable={false}
+                    />
                   </div>
                   <h1 className="font-serif text-2xl italic font-semibold tracking-tight text-white">AgroBot</h1>
                 </div>
@@ -1255,6 +1397,35 @@ export default function ChatInterface() {
                     <div className="min-w-0">
                       <p className="text-sm font-medium leading-tight">Farm Profile</p>
                       <p className="text-[11px] text-white/55 truncate">{userProfile.location}</p>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setIsLocationModalOpen(true);
+                      if (isMobile) setIsSidebarOpen(false);
+                    }}
+                    className="w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/85 hover:bg-white/10 hover:text-white transition-colors"
+                  >
+                    <div className="relative shrink-0">
+                      {userProfile.liveLocation && userProfile.locationPermission === 'granted' ? (
+                        <MapPin className="w-4 h-4 text-emerald-300" />
+                      ) : (
+                        <Navigation className="w-4 h-4 text-emerald-300" />
+                      )}
+                      {isLiveTracking && (
+                        <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium leading-tight">Live Location</p>
+                      <p className="text-[11px] text-white/55 truncate">
+                        {userProfile.liveLocation && userProfile.locationPermission === 'granted'
+                          ? userProfile.liveLocation.locality ||
+                            userProfile.liveLocation.region ||
+                            userProfile.location
+                          : 'Allow GPS for local advice'}
+                      </p>
                     </div>
                   </button>
 
@@ -1465,22 +1636,32 @@ export default function ChatInterface() {
 
       {/* Main Chat Column: Header (shrink-0) + Scrollable Chat (flex-1 min-h-0) + Docked Composer (shrink-0) */}
       <main className="flex-1 flex flex-col relative w-full h-full min-w-0 min-h-0 bg-[#F6F7F4]">
-        {/* Clean, High-Contrast Compact Header */}
-        <header className="h-16 px-4 md:px-6 flex items-center justify-between gap-4 bg-white border-b border-[#1F3A2B]/10 shrink-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Clean, High-Contrast Compact Header (Safe-Area Aware for iOS & Android) */}
+        <header className="min-h-16 pt-safe px-4 md:px-6 flex items-center justify-between gap-3 bg-white border-b border-[#1F3A2B]/10 shrink-0 z-30">
+          <div className="flex items-center gap-3 min-w-0 py-2">
             <button 
               onClick={() => setIsSidebarOpen(!isSidebarOpen)}
               aria-label={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-              className="p-2 text-[#1F3A2B] hover:bg-[#1F3A2B]/8 rounded-lg transition-colors shrink-0"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#1F3A2B] hover:bg-[#1F3A2B]/8 rounded-xl transition-colors shrink-0"
             >
               {isSidebarOpen ? <PanelLeftClose className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
-            <h2 className="text-base md:text-lg font-semibold text-[#102419] truncate">
-              {currentSession?.title || 'AgroBot Chat'}
-            </h2>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg overflow-hidden bg-[#148008] ring-1 ring-[#148008]/20 shadow-xs shrink-0">
+                <img
+                  src="/assets/aistudio/782091f1-4d37-4991-baa7-8bc3efa98469_f9808f18.png"
+                  alt="AgroBot"
+                  className="w-full h-full object-cover scale-[1.09]"
+                  draggable={false}
+                />
+              </div>
+              <h2 className="text-base md:text-lg font-semibold text-[#102419] truncate">
+                {currentSession?.title || 'AgroBot Chat'}
+              </h2>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 py-2">
             {messages.length > 0 && (
               <>
                 <button 
@@ -1501,11 +1682,38 @@ export default function ChatInterface() {
                 </button>
               </>
             )}
-            <PWAInstallButton />
+            <button
+              id="header-live-location-btn"
+              onClick={() => setIsLocationModalOpen(true)}
+              aria-label="Live Location"
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                userProfile.liveLocation && userProfile.locationPermission === 'granted'
+                  ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80 hover:bg-emerald-100/80'
+                  : 'bg-[#EDF3EF] text-[#1B3325] hover:bg-[#E1ECE5]'
+              }`}
+            >
+              <span className="relative flex items-center justify-center">
+                {userProfile.liveLocation && userProfile.locationPermission === 'granted' ? (
+                  <MapPin className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <Navigation className="w-4 h-4" />
+                )}
+                {isLiveTracking && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                )}
+              </span>
+              <span className="hidden sm:inline max-w-[130px] truncate">
+                {userProfile.liveLocation && userProfile.locationPermission === 'granted'
+                  ? userProfile.liveLocation.locality ||
+                    userProfile.liveLocation.region ||
+                    userProfile.location
+                  : 'Live Location'}
+              </span>
+            </button>
             <button
               id="header-farm-profile-btn"
               onClick={() => setIsProfileModalOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-2 bg-[#EDF3EF] text-[#1B3325] hover:bg-[#E1ECE5] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 min-h-[40px] px-3 py-2 bg-[#EDF3EF] text-[#1B3325] hover:bg-[#E1ECE5] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <User className="w-4 h-4" />
               <span className="hidden sm:inline">Farm Profile</span>
@@ -1513,59 +1721,69 @@ export default function ChatInterface() {
           </div>
         </header>
 
-        {/* Compact Weather Alert Strip (only when location is configured) */}
-        <AnimatePresence>
-          {weatherAlerts.length > 0 && (
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="bg-white border-b border-[#1F3A2B]/10 shrink-0 z-20"
-            >
-              <div className="px-4 md:px-6 py-2.5 flex gap-3 overflow-x-auto no-scrollbar">
-                {weatherAlerts.map(alert => (
-                  <div 
-                    key={alert.id}
-                    className={`flex-shrink-0 flex items-center gap-2.5 px-3 py-1.5 rounded-lg border text-xs ${
-                      alert.severity === 'critical'
-                        ? 'bg-red-50 border-red-200 text-red-900'
-                        : alert.severity === 'warning'
-                          ? 'bg-amber-50 border-amber-200 text-amber-900'
-                          : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    }`}
-                  >
-                    <span className="shrink-0">
-                      {alert.type === 'frost' && <ThermometerSnowflake className="w-4 h-4" />}
-                      {alert.type === 'heatwave' && <Thermometer className="w-4 h-4" />}
-                      {alert.type === 'heavy-rain' && <CloudRain className="w-4 h-4" />}
-                      {alert.type === 'wind' && <Wind className="w-4 h-4" />}
-                      {alert.type === 'storm' && <CloudLightning className="w-4 h-4" />}
-                    </span>
-                    <span className="font-semibold whitespace-nowrap">{alert.message}:</span>
-                    <span className="max-w-[360px] truncate">{alert.impact}</span>
+        {/* Non-blocking Live Location Permission Banner (only shown if user hasn't decided yet) */}
+        {profileLoaded &&
+          user &&
+          !userProfile.liveLocation &&
+          userProfile.locationPermission !== 'denied' &&
+          !locationPromptDismissed && (
+            <div className="bg-[#EEF6F0] border-b border-[#1F3A2B]/12 px-3 min-[390px]:px-4 md:px-6 py-2.5 shrink-0 z-20">
+              <div className="max-w-3xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#1F3A2B] text-emerald-300 flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
+                    <Navigation className="w-4 h-4" />
                   </div>
-                ))}
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#102419] leading-snug">
+                      Share live farm location for localized advice?
+                    </p>
+                    <p className="text-[11px] text-[#45574C] leading-snug">
+                      Optional GPS access tailors soil, pest &amp; crop recommendations to your area.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <button
+                    type="button"
+                    onClick={handleDeclineLocationForNow}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold text-[#45574C] hover:bg-black/5 transition-colors"
+                  >
+                    Not Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsLocationModalOpen(true)}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1F3A2B] text-white hover:bg-[#14291E] text-xs font-semibold transition-colors shadow-xs whitespace-nowrap"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>Review &amp; Allow</span>
+                  </button>
+                </div>
               </div>
-            </motion.div>
+            </div>
           )}
-        </AnimatePresence>
 
         {/* Perfectly Visible Scrollable Chat Viewport */}
         <div
           ref={scrollContainerRef}
           onScroll={handleChatScroll}
-          className="flex-1 min-h-0 overflow-y-auto px-4 md:px-8 py-6 scroll-smooth custom-scrollbar relative"
+          className="flex-1 min-h-0 overflow-y-auto px-3 min-[390px]:px-4 md:px-8 py-4 min-[390px]:py-6 scroll-smooth custom-scrollbar relative"
         >
           <div className="max-w-3xl mx-auto w-full">
             {messages.length === 0 ? (
-              <div className="py-8 md:py-14 flex flex-col items-center text-center">
-                <div className="w-12 h-12 rounded-2xl bg-[#1F3A2B] flex items-center justify-center mb-5 shadow-sm">
-                  <Leaf className="w-6 h-6 text-emerald-300" />
+              <div className="py-4 min-[390px]:py-7 md:py-14 flex flex-col items-center text-center">
+                <div className="w-16 h-16 min-[390px]:w-[72px] min-[390px]:h-[72px] rounded-[20px] overflow-hidden bg-[#148008] flex items-center justify-center mb-4 min-[390px]:mb-5 shadow-[0_10px_24px_-6px_rgba(20,128,8,0.36)] ring-1 ring-[#148008]/15">
+                  <img
+                    src="/assets/aistudio/782091f1-4d37-4991-baa7-8bc3efa98469_f9808f18.png"
+                    alt="AgroBot Logo"
+                    className="w-full h-full object-cover scale-[1.09]"
+                    draggable={false}
+                  />
                 </div>
-                <h1 className="font-serif text-3xl md:text-4xl font-semibold text-[#102419] tracking-tight mb-2 [text-wrap:balance]">
+                <h1 className="font-serif text-[clamp(1.5rem,6.5vw,2.25rem)] font-semibold text-[#102419] tracking-tight mb-2 [text-wrap:balance]">
                   How can I help with your crops today?
                 </h1>
-                <p className="text-sm md:text-base text-[#4B5B51] max-w-xl mb-8">
+                <p className="text-[13.5px] min-[390px]:text-sm md:text-base text-[#4B5B51] max-w-xl mb-6 min-[390px]:mb-8">
                   Ask about plant diseases, soil nutrients, pest control, or attach a clear leaf photo for instant agronomic advice.
                 </p>
 
@@ -1883,8 +2101,8 @@ export default function ChatInterface() {
           )}
         </AnimatePresence>
 
-        {/* Clean Docked Input Composer (Never Overlaps Messages) */}
-        <div className="shrink-0 bg-[#F6F7F4] border-t border-[#1F3A2B]/10 px-4 md:px-6 py-3 md:py-4 z-20">
+        {/* Clean Docked Input Composer (Never Overlaps Messages, Safe-Area Aware) */}
+        <div className="shrink-0 bg-[#F6F7F4] border-t border-[#1F3A2B]/10 px-4 md:px-6 pt-3 pb-3 pb-safe z-20">
           <div className="max-w-3xl mx-auto w-full">
             <AnimatePresence>
               {selectedImages.length > 0 && (
@@ -1956,43 +2174,9 @@ export default function ChatInterface() {
               )}
             </AnimatePresence>
 
-            <div className="flex items-end gap-2 bg-white border-[1.5px] border-[#1F3A2B]/35 hover:border-[#1F3A2B]/55 focus-within:border-[#1F3A2B] focus-within:ring-4 focus-within:ring-emerald-600/15 shadow-[0_2px_12px_rgba(31,58,43,0.06)] focus-within:shadow-[0_6px_20px_rgba(31,58,43,0.12)] rounded-2xl p-2 transition-all duration-200">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-1.5 sm:gap-2 bg-white border-2 border-[#1B4324]/45 hover:border-[#1B4324]/75 focus-within:border-[#15803D] focus-within:ring-4 focus-within:ring-[#15803D]/18 shadow-[0_4px_16px_rgba(27,67,36,0.08)] hover:shadow-[0_6px_20px_rgba(27,67,36,0.12)] focus-within:shadow-[0_8px_24px_rgba(21,128,61,0.16)] rounded-[22px] p-2 transition-all duration-200">
               <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" multiple />
               <input type="file" ref={cameraInputRef} onChange={handleFileChange} className="hidden" accept="image/*" capture="environment" multiple />
-
-              <div className="flex items-center gap-1 pb-0.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleFileSelect}
-                  title="Upload images"
-                  aria-label="Upload images"
-                  className="p-2.5 text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8 rounded-xl transition-colors"
-                >
-                  <Upload className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCameraSelect}
-                  title="Take photo"
-                  aria-label="Take photo"
-                  className="p-2.5 text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8 rounded-xl transition-colors"
-                >
-                  <Camera className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleListening}
-                  title={isListening ? 'Stop voice input' : 'Voice input'}
-                  aria-label={isListening ? 'Stop voice input' : 'Voice input'}
-                  className={`p-2.5 rounded-xl transition-colors ${
-                    isListening
-                      ? 'bg-red-100 text-red-700'
-                      : 'text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8'
-                  }`}
-                >
-                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                </button>
-              </div>
 
               <textarea
                 ref={textareaRef}
@@ -2004,30 +2188,66 @@ export default function ChatInterface() {
                   }
                 }}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask about crop diseases, soil nutrients, pests, or irrigation..."
-                className="flex-1 bg-transparent border-none outline-none focus:outline-none focus:ring-0 text-[#102419] placeholder:text-[#5B6B61] text-[15px] leading-6 py-2 px-1 resize-none min-h-[40px] max-h-[160px] custom-scrollbar"
+                placeholder="Ask about crop diseases, soil nutrients, pests..."
+                className="w-full sm:flex-1 sm:order-2 bg-transparent border-none outline-none focus:outline-none focus-visible:outline-none focus:ring-0 text-[#102419] placeholder:text-[#5B6B61] text-[16px] sm:text-[15px] leading-6 py-1.5 px-2.5 sm:px-1.5 resize-none min-h-[40px] max-h-[140px] custom-scrollbar"
                 rows={1}
               />
 
-              <button
-                type="button"
-                onClick={handleSend}
-                disabled={(!input.trim() && selectedImages.length === 0) || isLoading}
-                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors shrink-0 whitespace-nowrap ${
-                  input.trim() || selectedImages.length > 0
-                    ? 'bg-[#1F3A2B] text-white hover:bg-[#14291E] shadow-xs'
-                    : 'bg-[#1F3A2B]/12 text-[#5B6B61] cursor-not-allowed'
-                }`}
-              >
-                {isLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <>
-                    <span className="hidden sm:inline">Send</span>
-                    <Send className="w-4 h-4" />
-                  </>
-                )}
-              </button>
+              <div className="flex items-center justify-between sm:contents">
+                <div className="flex items-center gap-0.5 sm:gap-1 sm:order-1 pb-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleFileSelect}
+                    title="Upload images"
+                    aria-label="Upload images"
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8 rounded-xl transition-colors"
+                  >
+                    <Upload className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCameraSelect}
+                    title="Take photo"
+                    aria-label="Take photo"
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8 rounded-xl transition-colors"
+                  >
+                    <Camera className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleListening}
+                    title={isListening ? 'Stop voice input' : 'Voice input'}
+                    aria-label={isListening ? 'Stop voice input' : 'Voice input'}
+                    className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl transition-colors ${
+                      isListening
+                        ? 'bg-red-100 text-red-700'
+                        : 'text-[#364A3E] hover:text-[#102419] hover:bg-[#1F3A2B]/8'
+                    }`}
+                  >
+                    {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSend}
+                  disabled={(!input.trim() && selectedImages.length === 0) || isLoading}
+                  className={`sm:order-3 inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl text-sm font-semibold transition-colors shrink-0 whitespace-nowrap ${
+                    input.trim() || selectedImages.length > 0
+                      ? 'bg-[#1F3A2B] text-white hover:bg-[#14291E] shadow-xs'
+                      : 'bg-[#1F3A2B]/12 text-[#5B6B61] cursor-not-allowed'
+                  }`}
+                >
+                  {isLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>
+                      <span>Send</span>
+                      <Send className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2037,6 +2257,7 @@ export default function ChatInterface() {
         isOpen={isSoilModalOpen} 
         onClose={() => setIsSoilModalOpen(false)} 
         onSubmit={handleSoilSubmit}
+        defaultLocation={userProfile.location !== 'Not Specified' ? userProfile.location : ''}
       />
 
       <CropCalendarModal 
@@ -2063,6 +2284,22 @@ export default function ChatInterface() {
         onClose={() => setIsProfileModalOpen(false)}
         profile={userProfile}
         onSave={handleSaveUserProfile}
+        onOpenLiveLocation={() => setIsLocationModalOpen(true)}
+      />
+
+      <LiveLocationModal
+        isOpen={isLocationModalOpen}
+        onClose={() => setIsLocationModalOpen(false)}
+        locationPermission={userProfile.locationPermission || 'prompt'}
+        liveLocation={userProfile.liveLocation ?? null}
+        savedLocationLabel={userProfile.location !== 'Not Specified' ? userProfile.location : ''}
+        isDetecting={isDetectingLocation}
+        isLiveTracking={isLiveTracking}
+        errorMessage={locationError}
+        onAllowAndDetect={handleAllowAndDetectLocation}
+        onToggleLiveTracking={handleToggleLiveTracking}
+        onRevokeAndClear={handleRevokeAndClearLocation}
+        onDeclineForNow={handleDeclineLocationForNow}
       />
 
       <ExpertConsultationModal
@@ -2075,6 +2312,7 @@ export default function ChatInterface() {
         sessionHistory={messages.map(m => `[${m.role.toUpperCase()}] ${m.text}`).join('\n\n')}
         attachedImages={escalationAssets.images}
         diagnosticSummary={escalationAssets.summary}
+        defaultLocation={userProfile.location !== 'Not Specified' ? userProfile.location : ''}
       />
 
       <PestScoutingModal

@@ -80,12 +80,10 @@ const INPUT_WRAPPER =
   'relative flex items-center bg-white/95 border-[1.5px] border-[#D5DFD4] hover:border-[#9EB89D] focus-within:border-[#1B4324] focus-within:ring-4 focus-within:ring-[#1B4324]/12 rounded-full transition-all shadow-[0_1px_2px_rgba(20,55,29,0.03)]';
 
 const INPUT_FIELD =
-  'w-full h-12 bg-transparent pl-12 pr-4 text-[15px] text-[#14261A] placeholder:text-[#78887D] outline-none rounded-full';
+  'w-full h-[46px] min-[390px]:h-12 bg-transparent pl-11 min-[390px]:pl-12 pr-4 text-[16px] text-[#14261A] placeholder:text-[14px] min-[390px]:placeholder:text-[15px] placeholder:text-[#78887D] outline-none rounded-full';
 
 export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
-  // On mobile, start at the Welcome screen; on desktop, the Welcome panel is always visible on the left while Login/Register is active on the right.
-  const [mobileView, setMobileView] = useState<AuthView>('welcome');
-  const [desktopFormView, setDesktopFormView] = useState<Exclude<AuthView, 'welcome'>>('login');
+  const [view, setView] = useState<AuthView>('welcome');
 
   const [isLoading, setIsLoading] = useState(false);
   const [activeAction, setActiveAction] = useState<'email' | 'google' | 'microsoft' | 'reset' | null>(null);
@@ -111,10 +109,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
 
   const navigateTo = (nextView: AuthView) => {
     clearFeedback();
-    setMobileView(nextView);
-    if (nextView !== 'welcome') {
-      setDesktopFormView(nextView);
-    }
+    setView(nextView);
   };
 
   const ensureUserProfileDocument = async (
@@ -399,60 +394,56 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
     </AnimatePresence>
   );
 
-  const renderWelcomeHero = (isDesktopPanel: boolean) => (
-    <div className="relative flex flex-col justify-between min-h-screen lg:min-h-full w-full bg-gradient-to-b from-[#F9FBF7] via-[#F4F8F0] to-[#E6F1DD] overflow-hidden">
-      {/* Top-left botanical leaves matching the mockup */}
+  const renderWelcomeHero = () => (
+    <div className="relative flex flex-col justify-between min-h-[100dvh] w-full bg-gradient-to-b from-[#F9FBF7] via-[#F4F8F0] to-[#E6F1DD] overflow-hidden pt-safe pl-safe pr-safe">
+      {/* Top-left botanical leaves matching the mobile app mockup */}
       <CornerBotanicalLeaves
         side="left"
-        className="absolute -top-2 -left-4 w-36 sm:w-44 lg:w-48 opacity-95 z-10"
+        className="absolute -top-2 -left-4 w-32 min-[390px]:w-36 sm:w-44 opacity-95 z-10"
       />
 
       {/* Soft sunlight ambient halo */}
       <div
-        className="pointer-events-none absolute top-0 right-0 w-72 h-72 rounded-full bg-[#DCEFD0]/55 blur-3xl"
+        className="pointer-events-none absolute top-0 right-0 w-64 h-64 rounded-full bg-[#DCEFD0]/55 blur-3xl"
         aria-hidden="true"
       />
 
       {/* Brand Hero Copy */}
-      <div className="relative z-20 flex flex-col items-center text-center px-6 pt-16 sm:pt-20 lg:pt-16 pb-6">
+      <div className="relative z-20 flex flex-col items-center text-center px-5 min-[390px]:px-6 pt-10 min-[390px]:pt-14 pb-4">
         <AgroBotLogoMark size="lg" />
 
-        <h1 className="mt-6 text-[42px] sm:text-[48px] font-bold tracking-tight text-[#14371D] leading-none">
+        <h1 className="mt-5 min-[390px]:mt-6 text-[clamp(2.15rem,9.5vw,2.85rem)] font-bold tracking-tight text-[#14371D] leading-none">
           AgroBot
         </h1>
 
-        <p className="mt-3 text-lg sm:text-xl font-medium text-[#1F3A26]">
+        <p className="mt-2.5 min-[390px]:mt-3 text-base min-[390px]:text-lg font-medium text-[#1F3A26]">
           Your AI Farming Assistant
         </p>
 
         {/* Botanical leaf divider */}
-        <div className="mt-5 flex items-center justify-center gap-3 w-full max-w-[230px]" aria-hidden="true">
+        <div className="mt-4 min-[390px]:mt-5 flex items-center justify-center gap-3 w-full max-w-[210px] min-[390px]:max-w-[230px]" aria-hidden="true">
           <div className="h-[1.5px] flex-1 bg-gradient-to-r from-transparent to-[#88B86A]" />
           <Leaf className="w-4 h-4 text-[#4B8A38] fill-[#4B8A38]/85 shrink-0" />
           <div className="h-[1.5px] flex-1 bg-gradient-to-l from-transparent to-[#88B86A]" />
         </div>
 
-        <p className="mt-4 text-base sm:text-lg font-medium text-[#1E3323] leading-snug max-w-[280px] text-balance">
+        <p className="mt-3.5 min-[390px]:mt-4 text-[15px] min-[390px]:text-base font-medium text-[#1E3323] leading-snug max-w-[260px] text-balance">
           Smarter Farming for a Greener Tomorrow
         </p>
       </div>
 
       {/* Sunlit Farmland Illustration + Anchored CTA */}
       <div className="relative w-full mt-auto">
-        <SunlitFarmlandIllustration className="w-full min-h-[270px] sm:min-h-[320px] lg:min-h-[340px]" />
+        <SunlitFarmlandIllustration className="w-full min-h-[220px] min-[390px]:min-h-[265px] sm:min-h-[300px]" />
 
-        <div className="absolute inset-x-0 bottom-7 sm:bottom-9 px-6 flex justify-center z-20">
+        <div className="absolute inset-x-0 bottom-5 min-[390px]:bottom-7 pb-safe px-5 min-[390px]:px-6 flex justify-center z-20">
           <button
             type="button"
             onClick={() => {
-              if (isDesktopPanel) {
-                navigateTo('login');
-                setTimeout(() => emailInputRef.current?.focus(), 60);
-              } else {
-                navigateTo('login');
-              }
+              navigateTo('login');
+              setTimeout(() => emailInputRef.current?.focus(), 220);
             }}
-            className="w-full max-w-[320px] h-[52px] rounded-full bg-[#1B4324] hover:bg-[#14331B] active:scale-[0.99] text-white font-semibold text-base tracking-tight shadow-[0_12px_28px_-6px_rgba(14,42,20,0.6)] flex items-center justify-center gap-2.5 transition-all cursor-pointer whitespace-nowrap"
+            className="w-full max-w-[330px] h-12 min-[390px]:h-[52px] rounded-full bg-[#1B4324] hover:bg-[#14331B] active:scale-[0.98] text-white font-semibold text-[15px] min-[390px]:text-base tracking-tight shadow-[0_12px_28px_-6px_rgba(14,42,20,0.6)] flex items-center justify-center gap-2.5 transition-all cursor-pointer whitespace-nowrap"
           >
             <span>Get Started</span>
             <ArrowRight className="w-4 h-4" />
@@ -462,65 +453,35 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
     </div>
   );
 
-  const renderFormStage = (currentView: Exclude<AuthView, 'welcome'>, showBackToWelcome: boolean) => (
-    <div className="relative flex flex-col justify-between min-h-screen lg:min-h-full w-full bg-[#F8FAF6] overflow-hidden">
+  const renderFormStage = (currentView: Exclude<AuthView, 'welcome'>) => (
+    <div className="relative flex flex-col justify-between min-h-[100dvh] w-full bg-[#F8FAF6] overflow-hidden pt-safe pl-safe pr-safe">
       {/* Top-right botanical leaf cluster matching screens 2 & 3 */}
       <CornerBotanicalLeaves
         side="right"
-        className="absolute -top-2 -right-3 w-36 sm:w-44 opacity-95 z-10"
+        className="absolute -top-2 -right-3 w-32 min-[390px]:w-36 sm:w-44 opacity-95 z-10"
       />
 
-      {/* Top bar with working back button */}
-      <div className="relative z-20 flex items-center justify-between px-5 sm:px-8 pt-5 sm:pt-7">
-        {currentView === 'login' && !showBackToWelcome ? (
-          <div className="w-11 h-11" />
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              if (currentView === 'forgot' || currentView === 'register') {
-                navigateTo('login');
-              } else {
-                navigateTo('welcome');
-              }
-            }}
-            aria-label="Go back"
-            className="w-11 h-11 rounded-full flex items-center justify-center text-[#14371D] hover:bg-[#1B4324]/8 active:scale-95 transition-all cursor-pointer"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-        )}
-
-        {/* Quick desktop switcher */}
-        <div className="hidden lg:flex items-center gap-1 p-1 rounded-full bg-[#EDF3EA] border border-[#D8E4D5]">
-          <button
-            type="button"
-            onClick={() => navigateTo('login')}
-            className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              currentView === 'login' || currentView === 'forgot'
-                ? 'bg-[#1B4324] text-white'
-                : 'text-[#314A37] hover:text-[#14371D]'
-            }`}
-          >
-            Login
-          </button>
-          <button
-            type="button"
-            onClick={() => navigateTo('register')}
-            className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              currentView === 'register'
-                ? 'bg-[#1B4324] text-white'
-                : 'text-[#314A37] hover:text-[#14371D]'
-            }`}
-          >
-            Register
-          </button>
-        </div>
+      {/* Mobile app top bar with working back button */}
+      <div className="relative z-20 flex items-center justify-between px-3 min-[390px]:px-4 pt-2.5 min-[390px]:pt-4">
+        <button
+          type="button"
+          onClick={() => {
+            if (currentView === 'forgot' || currentView === 'register') {
+              navigateTo('login');
+            } else {
+              navigateTo('welcome');
+            }
+          }}
+          aria-label="Go back"
+          className="w-11 h-11 rounded-full flex items-center justify-center text-[#14371D] hover:bg-[#1B4324]/8 active:scale-95 transition-all cursor-pointer"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
       </div>
 
       {/* Main Form Card Content */}
-      <div className="relative z-20 flex-1 flex flex-col justify-center px-6 sm:px-10 py-4">
-        <div className="w-full max-w-[400px] mx-auto">
+      <div className="relative z-20 flex-1 flex flex-col justify-center px-4 min-[390px]:px-6 sm:px-8 py-2 min-[390px]:py-3">
+        <div className="w-full max-w-[380px] mx-auto">
           <AnimatePresence mode="wait">
             {currentView === 'login' && (
               <motion.div
@@ -896,49 +857,38 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
       </div>
 
       {/* Layered Rolling Green Hills + Sprout Footer */}
-      <RollingHillsFooter className="relative z-10 mt-2 shrink-0" />
+      <RollingHillsFooter className="relative z-10 mt-1 shrink-0 pb-safe" />
     </div>
   );
 
   return (
-    <div className="h-full w-full overflow-y-auto bg-[#F8FAF6] selection:bg-emerald-100 selection:text-emerald-900">
-      {/* Mobile Flow (< lg): Welcome -> Login -> Register -> Forgot */}
-      <div className="lg:hidden min-h-full w-full">
+    <div className="h-full w-full overflow-y-auto bg-[#EEF4EB] selection:bg-emerald-100 selection:text-emerald-900">
+      <div className="min-h-full w-full sm:max-w-[430px] md:max-w-[480px] mx-auto bg-[#F8FAF6] sm:shadow-[0_0_40px_rgba(20,55,29,0.08)]">
         <AnimatePresence mode="wait">
-          {mobileView === 'welcome' ? (
+          {view === 'welcome' ? (
             <motion.div
-              key="mobile-welcome"
+              key="app-welcome"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0, x: -16 }}
+              exit={{ opacity: 0, x: -18 }}
               transition={{ duration: 0.2 }}
-              className="min-h-screen w-full"
+              className="min-h-[100dvh] w-full"
             >
-              {renderWelcomeHero(false)}
+              {renderWelcomeHero()}
             </motion.div>
           ) : (
             <motion.div
-              key={`mobile-${mobileView}`}
-              initial={{ opacity: 0, x: 16 }}
+              key={`app-${view}`}
+              initial={{ opacity: 0, x: 18 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -16 }}
+              exit={{ opacity: 0, x: -18 }}
               transition={{ duration: 0.2 }}
-              className="min-h-screen w-full"
+              className="min-h-[100dvh] w-full"
             >
-              {renderFormStage(mobileView, true)}
+              {renderFormStage(view)}
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
-
-      {/* Desktop Split Layout (lg+): Full-height Welcome Farmland Hero on Left + Interactive Auth Stage on Right */}
-      <div className="hidden lg:grid lg:grid-cols-2 min-h-screen w-full">
-        <div className="border-r border-[#DDE7D9] flex flex-col">
-          {renderWelcomeHero(true)}
-        </div>
-        <div className="flex flex-col">
-          {renderFormStage(desktopFormView, false)}
-        </div>
       </div>
     </div>
   );

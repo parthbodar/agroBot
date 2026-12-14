@@ -1,40 +1,30 @@
 import React from 'react';
 
-export const AgroBotLogoMark: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
+export const APP_LOGO_SRC = '/assets/aistudio/782091f1-4d37-4991-baa7-8bc3efa98469_f9808f18.png';
+
+export const AgroBotLogoMark: React.FC<{ size?: 'xs' | 'sm' | 'md' | 'lg'; className?: string }> = ({
+  size = 'md',
+  className = '',
+}) => {
   const dims =
     size === 'lg'
-      ? 'w-20 h-20 rounded-[22px]'
+      ? 'w-[84px] h-[84px] min-[390px]:w-[92px] min-[390px]:h-[92px] rounded-[22px]'
       : size === 'sm'
       ? 'w-14 h-14 rounded-2xl'
-      : 'w-[72px] h-[72px] rounded-[20px]';
-
-  const iconDims = size === 'lg' ? 'w-10 h-10' : size === 'sm' ? 'w-7 h-7' : 'w-9 h-9';
+      : size === 'xs'
+      ? 'w-9 h-9 rounded-[10px]'
+      : 'w-[74px] h-[74px] min-[390px]:w-20 min-[390px]:h-20 rounded-[20px]';
 
   return (
     <div
-      className={`${dims} bg-[#1B4324] flex items-center justify-center shadow-[0_12px_28px_-8px_rgba(27,67,36,0.45)] mx-auto select-none`}
+      className={`${dims} bg-[#148008] overflow-hidden flex items-center justify-center shadow-[0_12px_28px_-8px_rgba(20,128,8,0.38)] ring-1 ring-[#148008]/15 mx-auto select-none shrink-0 ${className}`}
     >
-      <svg
-        viewBox="0 0 40 40"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className={iconDims}
-        aria-hidden="true"
-      >
-        <path
-          d="M11 29C11 18.5 18 11 29.5 10.5C29 22 22 29 11 29Z"
-          stroke="#FFFFFF"
-          strokeWidth="2.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M9.5 30.5C13.5 26.5 18.5 21.5 24 17.5"
-          stroke="#FFFFFF"
-          strokeWidth="2.8"
-          strokeLinecap="round"
-        />
-      </svg>
+      <img
+        src={APP_LOGO_SRC}
+        alt="AgroBot Logo"
+        className="w-full h-full object-cover scale-[1.09]"
+        draggable={false}
+      />
     </div>
   );
 };

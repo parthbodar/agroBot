@@ -13,6 +13,21 @@
         "role": { "type": "string", "enum": ["user", "admin"] },
         "status": { "type": "string", "enum": ["active", "inactive"] },
         "location": { "type": "string", "maxLength": 500 },
+        "locationPermission": { "type": "string", "enum": ["prompt", "granted", "denied"] },
+        "liveLocation": {
+          "type": "object",
+          "properties": {
+            "latitude": { "type": "number" },
+            "longitude": { "type": "number" },
+            "accuracy": { "type": "number" },
+            "formattedAddress": { "type": "string", "maxLength": 300 },
+            "locality": { "type": "string", "maxLength": 150 },
+            "region": { "type": "string", "maxLength": 150 },
+            "country": { "type": "string", "maxLength": 100 },
+            "placeId": { "type": "string", "maxLength": 200 },
+            "updatedAt": { "type": "string", "format": "date-time" }
+          }
+        },
         "typicalCrops": { "type": "string", "maxLength": 1000 },
         "farmingPractices": { "type": "string", "maxLength": 1000 },
         "weatherPatterns": { "type": "string", "maxLength": 500 },

@@ -48,7 +48,8 @@ service cloud.firestore {
         && incoming().keys().hasAll(['location', 'typicalCrops', 'farmingPractices'])
         && incoming().keys().hasOnly([
           'uid', 'email', 'displayName', 'mobileNumber', 'photoURL',
-          'location', 'typicalCrops', 'farmingPractices',
+          'location', 'locationPermission', 'liveLocation',
+          'typicalCrops', 'farmingPractices',
           'weatherPatterns', 'soilType', 'waterSources', 'nearbyFlora',
           'favoriteCrops', 'role', 'status', 'createdAt', 'lastLogin', 'updatedAt'
         ])
@@ -61,10 +62,31 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'mobileNumber', 'photoURL', 'lastLogin',
-          'location', 'typicalCrops', 'farmingPractices',
+          'location', 'locationPermission', 'liveLocation',
+          'typicalCrops', 'farmingPractices',
           'weatherPatterns', 'soilType', 'waterSources', 'nearbyFlora',
           'favoriteCrops', 'updatedAt'
         ]);
+
+      function isValidLiveLocation(loc) {
+        return loc == null || (
+          loc is map
+          && loc.keys().hasOnly([
+            'latitude', 'longitude', 'accuracy',
+            'formattedAddress', 'locality', 'region', 'country',
+            'placeId', 'updatedAt'
+          ])
+          && loc.latitude is number && loc.latitude >= -90 && loc.latitude <= 90
+          && loc.longitude is number && loc.longitude >= -180 && loc.longitude <= 180
+          && (!('accuracy' in loc) || loc.accuracy == null || (loc.accuracy is number && loc.accuracy >= 0 && loc.accuracy <= 1000000))
+          && (!('formattedAddress' in loc) || loc.formattedAddress == null || (loc.formattedAddress is string && loc.formattedAddress.size() <= 300))
+          && (!('locality' in loc) || loc.locality == null || (loc.locality is string && loc.locality.size() <= 150))
+          && (!('region' in loc) || loc.region == null || (loc.region is string && loc.region.size() <= 150))
+          && (!('country' in loc) || loc.country == null || (loc.country is string && loc.country.size() <= 100))
+          && (!('placeId' in loc) || loc.placeId == null || (loc.placeId is string && loc.placeId.size() <= 200))
+          && (!('updatedAt' in loc) || loc.updatedAt == null || (loc.updatedAt is string && loc.updatedAt.size() <= 64))
+        );
+      }
 
       function isValidUserProfile(data, uid) {
         return (!('uid' in data) || data.uid == uid)
@@ -73,6 +95,8 @@ service cloud.firestore {
           && isOptionalString(data, 'mobileNumber', 30)
           && isOptionalString(data, 'photoURL', 2048)
           && (data.location is string && data.location.size() <= 500)
+          && (!('locationPermission' in data) || data.locationPermission in ['prompt', 'granted', 'denied'])
+          && (!('liveLocation' in data) || isValidLiveLocation(data.liveLocation))
           && (data.typicalCrops is string && data.typicalCrops.size() <= 1000)
           && (data.farmingPractices is string && data.farmingPractices.size() <= 1000)
           && isOptionalString(data, 'weatherPatterns', 500)
