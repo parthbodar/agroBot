@@ -50,12 +50,11 @@ import {
   LogIn,
   LogOut,
   Image as ImageIcon,
-  ArrowDown,
-  Smartphone
+  ArrowDown
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { sendMessage, generateImage, summarizeText, ChatMessage, UserProfile, VisualSummary } from '../services/geminiService';
-import { PWAInstallButton, MobileApkModal } from './MobileApkModal';
+import { PWAInstallButton } from './MobileApkModal';
 import { jsPDF } from 'jspdf';
 import { nanoid } from 'nanoid';
 import { 
@@ -390,7 +389,6 @@ export default function ChatInterface() {
   const [isPestModalOpen, setIsPestModalOpen] = useState(false);
   const [isExpertModalOpen, setIsExpertModalOpen] = useState(false);
   const [isScoutingModalOpen, setIsScoutingModalOpen] = useState(false);
-  const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
   const [initialPestId, setInitialPestId] = useState<string | null>(null);
   const [favoriteCrops, setFavoriteCrops] = useState<TrackedCrop[]>([]);
   const [favoriteTag, setFavoriteTag] = useState<string | null>(null);
@@ -1319,20 +1317,6 @@ export default function ChatInterface() {
                       <p className="text-[11px] text-white/55 truncate">Escalate for expert review</p>
                     </div>
                   </button>
-
-                  <button
-                    onClick={() => {
-                      setIsMobileModalOpen(true);
-                      if (isMobile) setIsSidebarOpen(false);
-                    }}
-                    className="w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg text-white/85 hover:bg-white/10 hover:text-white transition-colors"
-                  >
-                    <Smartphone className="w-4 h-4 text-sky-300 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium leading-tight">Mobile App &amp; GitHub</p>
-                      <p className="text-[11px] text-white/55 truncate">Android APK · iOS · GitHub</p>
-                    </div>
-                  </button>
                 </div>
 
                 {/* Tracked Crops */}
@@ -2102,11 +2086,6 @@ export default function ChatInterface() {
           setInitialPestId(pestId);
           setIsPestModalOpen(true);
         }}
-      />
-
-      <MobileApkModal
-        isOpen={isMobileModalOpen}
-        onClose={() => setIsMobileModalOpen(false)}
       />
     </div>
   );

@@ -6,9 +6,10 @@
 import React, { useEffect, useState } from 'react';
 import ChatInterface from './components/ChatInterface';
 import { AuthPage } from './components/AuthPage';
+import { AgroBotLogoMark } from './components/AuthArtwork';
 import { OfflineIndicator } from './components/MobileApkModal';
 import { auth, onAuthStateChanged, User } from './services/firebase';
-import { Loader2, Leaf, AlertCircle, RefreshCw } from 'lucide-react';
+import { Loader2, AlertCircle, RefreshCw } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface ErrorBoundaryState {
@@ -79,15 +80,15 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="h-screen w-full flex flex-col items-center justify-center bg-[#FDFCF9]">
+      <div className="h-screen w-full flex flex-col items-center justify-center bg-[#F8FAF6]">
         <motion.div
-          animate={{ scale: [1, 1.1, 1], rotate: [0, 10, -10, 0] }}
-          transition={{ duration: 2, repeat: Infinity }}
-          className="w-16 h-16 bg-[#2D4635] rounded-2xl flex items-center justify-center mb-6 shadow-xl shadow-emerald-900/20"
+          animate={{ scale: [1, 1.05, 1] }}
+          transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+          className="mb-5"
         >
-          <Leaf className="w-8 h-8 text-white" />
+          <AgroBotLogoMark size="md" />
         </motion.div>
-        <Loader2 className="w-6 h-6 text-[#2D4635] animate-spin opacity-20" />
+        <Loader2 className="w-5 h-5 text-[#1B4324] animate-spin opacity-50" />
       </div>
     );
   }

@@ -8,6 +8,7 @@
         "uid": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 320 },
         "displayName": { "type": "string", "maxLength": 200 },
+        "mobileNumber": { "type": "string", "maxLength": 30 },
         "photoURL": { "type": "string", "maxLength": 2048 },
         "role": { "type": "string", "enum": ["user", "admin"] },
         "status": { "type": "string", "enum": ["active", "inactive"] },

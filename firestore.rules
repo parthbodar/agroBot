@@ -47,7 +47,7 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && incoming().keys().hasAll(['location', 'typicalCrops', 'farmingPractices'])
         && incoming().keys().hasOnly([
-          'uid', 'email', 'displayName', 'photoURL',
+          'uid', 'email', 'displayName', 'mobileNumber', 'photoURL',
           'location', 'typicalCrops', 'farmingPractices',
           'weatherPatterns', 'soilType', 'waterSources', 'nearbyFlora',
           'favoriteCrops', 'role', 'status', 'createdAt', 'lastLogin', 'updatedAt'
@@ -60,7 +60,7 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'photoURL', 'lastLogin',
+          'displayName', 'mobileNumber', 'photoURL', 'lastLogin',
           'location', 'typicalCrops', 'farmingPractices',
           'weatherPatterns', 'soilType', 'waterSources', 'nearbyFlora',
           'favoriteCrops', 'updatedAt'
@@ -70,6 +70,7 @@ service cloud.firestore {
         return (!('uid' in data) || data.uid == uid)
           && isOptionalString(data, 'email', 320)
           && isOptionalString(data, 'displayName', 200)
+          && isOptionalString(data, 'mobileNumber', 30)
           && isOptionalString(data, 'photoURL', 2048)
           && (data.location is string && data.location.size() <= 500)
           && (data.typicalCrops is string && data.typicalCrops.size() <= 1000)
