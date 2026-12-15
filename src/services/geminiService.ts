@@ -75,21 +75,44 @@ export function resolveApiUrl(path: string): string {
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(resolveApiUrl(url), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  const fullUrl = resolveApiUrl(url);
+  let response: Response;
 
-  const data = await response.json().catch(() => null);
+  try {
+    response = await fetch(fullUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(
+      "Cannot reach the AgroBot AI server. Make sure your phone is online, your app backend is published publicly, and VITE_API_BASE_URL is configured in your GitHub build secrets."
+    );
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+  const data = contentType.includes("application/json")
+    ? await response.json().catch(() => null)
+    : null;
 
   if (!response.ok) {
+    if (response.status === 401 || response.status === 403 || !data) {
+      throw new Error(
+        `AgroBot AI server returned status ${response.status}. Publish your AgroBot app publicly (or set VITE_API_BASE_URL in GitHub Secrets to your public backend URL) and rebuild the APK.`
+      );
+    }
     const message =
       (data && typeof data.error === "string" && data.error) ||
       `Request failed with status ${response.status}`;
     throw new Error(message);
+  }
+
+  if (!data) {
+    throw new Error(
+      "AgroBot AI server returned an unexpected response (possibly a login page). Publish your backend publicly and set VITE_API_BASE_URL in GitHub Secrets."
+    );
   }
 
   return data as T;

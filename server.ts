@@ -30,7 +30,7 @@ const INCLUDED_ROOT_FILES = [
   ".gitignore",
 ];
 
-const INCLUDED_DIRS = ["src", "server", "public", "android-setup", "ios-setup", ".github"];
+const INCLUDED_DIRS = ["src", "server", "public", "assets", "android-setup", "ios-setup", ".github"];
 
 function addDirectoryToZip(zip: JSZip, dirPath: string, zipBasePath: string) {
   if (!fs.existsSync(dirPath)) return;
@@ -95,19 +95,24 @@ async function startServer() {
   app.use(express.json({ limit: "25mb" }));
 
   // Allow native Capacitor Android & iOS WebView origins to reach backend /api/* routes
-  const NATIVE_APP_ORIGINS = new Set([
-    "https://localhost",
-    "http://localhost",
-    "capacitor://localhost",
-    "ionic://localhost",
-  ]);
+  const isAllowedNativeOrigin = (origin: string): boolean => {
+    return (
+      origin === "https://localhost" ||
+      origin === "http://localhost" ||
+      origin === "capacitor://localhost" ||
+      origin === "ionic://localhost" ||
+      /^https?:\/\/localhost(:\d+)?$/i.test(origin) ||
+      /^https?:\/\/127\.0\.0\.1(:\d+)?$/i.test(origin)
+    );
+  };
   app.use("/api", (req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && NATIVE_APP_ORIGINS.has(origin)) {
+    if (origin && isAllowedNativeOrigin(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
       res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
+      res.setHeader("Access-Control-Max-Age", "86400");
       if (req.method === "OPTIONS") {
         res.status(204).end();
         return;

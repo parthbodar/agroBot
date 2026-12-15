@@ -305,6 +305,7 @@ export default function ChatInterface() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const [loadingMessageIndex, setLoadingMessageIndex] = useState(0);
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<any>(null);
@@ -890,6 +891,7 @@ export default function ChatInterface() {
     }
     
     setIsLoading(true);
+    setChatError(null);
     setSelectedImages([]);
     setInput('');
 
@@ -923,8 +925,9 @@ export default function ChatInterface() {
         await setDoc(doc(db, sessionRef), { title: manualText.slice(0, 30) + (manualText.length > 30 ? '...' : ''), timestamp: Date.now() }, { merge: true });
       }
 
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to get response:', error);
+      setChatError(error?.message || 'Unable to get a response from AgroBot right now. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -1252,6 +1255,7 @@ export default function ChatInterface() {
     
     setInput('');
     setSelectedImages([]);
+    setChatError(null);
     setIsLoading(true);
 
     try {
@@ -1289,8 +1293,9 @@ export default function ChatInterface() {
         await setDoc(doc(db, sessionRef), { title, timestamp: Date.now() }, { merge: true });
       }
 
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to get response:', error);
+      setChatError(error?.message || 'Unable to get a response from AgroBot right now. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -2104,6 +2109,25 @@ export default function ChatInterface() {
         {/* Clean Docked Input Composer (Never Overlaps Messages, Safe-Area Aware) */}
         <div className="shrink-0 bg-[#F6F7F4] border-t border-[#1F3A2B]/10 px-4 md:px-6 pt-3 pb-3 pb-safe z-20">
           <div className="max-w-3xl mx-auto w-full">
+            {chatError && (
+              <div
+                role="alert"
+                className="mb-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs flex items-start justify-between gap-2.5"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed break-words">{chatError}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChatError(null)}
+                  aria-label="Dismiss error"
+                  className="p-1 rounded-md hover:bg-red-100 text-red-700 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <AnimatePresence>
               {selectedImages.length > 0 && (
                 <motion.div

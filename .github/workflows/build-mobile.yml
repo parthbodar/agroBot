@@ -31,19 +31,46 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
-      - name: Install Capacitor 7 Android
-        run: npm install --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+      - name: Install Capacitor 7 Android & Geolocation
+        run: npm install --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/geolocation@7
 
       - name: Build web bundle
         run: npm run build
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
 
-      - name: Sync Capacitor Android project
+      - name: Sync Capacitor Android project & configure permissions
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(p, "utf8");
+            const perms = [
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.ACCESS_COARSE_LOCATION",
+              "android.permission.ACCESS_FINE_LOCATION",
+              "android.permission.CAMERA",
+              "android.permission.RECORD_AUDIO"
+            ];
+            let inject = "";
+            for (const perm of perms) {
+              if (!xml.includes(perm)) {
+                inject += `    <uses-permission android:name="${perm}" />\n`;
+              }
+            }
+            if (!xml.includes("android.hardware.location.gps")) {
+              inject += `    <uses-feature android:name="android.hardware.location.gps" android:required="false" />\n`;
+            }
+            if (inject) {
+              xml = xml.replace("</manifest>", `${inject}</manifest>`);
+              fs.writeFileSync(p, xml, "utf8");
+            }
+          '
           npx --yes @capacitor/assets generate --android --iconBackgroundColor '#148008' --splashBackgroundColor '#F6F9F2'
           npx cap sync android
 
@@ -77,19 +104,41 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
-      - name: Install Capacitor 7 iOS
-        run: npm install --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7
+      - name: Install Capacitor 7 iOS & Geolocation
+        run: npm install --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/geolocation@7
 
       - name: Build web bundle
         run: npm run build
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
 
-      - name: Sync Capacitor iOS project
+      - name: Sync Capacitor iOS project & configure privacy usage descriptions
         run: |
           if [ ! -d "ios" ]; then
             npx cap add ios
           fi
+          node -e '
+            const fs = require("fs");
+            const p = "ios/App/App/Info.plist";
+            let plist = fs.readFileSync(p, "utf8");
+            const keys = {
+              NSLocationWhenInUseUsageDescription: "AgroBot uses your live farm location to tailor crop, soil, and pest recommendations to your area.",
+              NSLocationAlwaysAndWhenInUseUsageDescription: "AgroBot uses your location when you enable live GPS tracking across your fields.",
+              NSCameraUsageDescription: "AgroBot uses your camera to capture crop and leaf photos for disease and pest diagnostics.",
+              NSMicrophoneUsageDescription: "AgroBot uses your microphone for voice crop queries."
+            };
+            let inject = "";
+            for (const [k, v] of Object.entries(keys)) {
+              if (!plist.includes(`<key>${k}</key>`)) {
+                inject += `\t<key>${k}</key>\n\t<string>${v}</string>\n`;
+              }
+            }
+            if (inject) {
+              plist = plist.replace("</dict>\n</plist>", `${inject}</dict>\n</plist>`);
+              fs.writeFileSync(p, plist, "utf8");
+            }
+          '
           npx --yes @capacitor/assets generate --ios --iconBackgroundColor '#148008' --splashBackgroundColor '#F6F9F2'
           npx cap sync ios
 

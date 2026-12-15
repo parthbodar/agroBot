@@ -33,7 +33,48 @@ export interface ResolvedLocationResult {
   shortLocation: string;
 }
 
+interface CapacitorGeolocationPlugin {
+  checkPermissions: () => Promise<{ location?: string; coarseLocation?: string }>;
+  requestPermissions: (opts?: { permissions?: string[] }) => Promise<{ location?: string; coarseLocation?: string }>;
+  getCurrentPosition: (opts?: {
+    enableHighAccuracy?: boolean;
+    timeout?: number;
+    maximumAge?: number;
+  }) => Promise<{ coords: { latitude: number; longitude: number; accuracy?: number } }>;
+  watchPosition: (
+    opts: { enableHighAccuracy?: boolean; timeout?: number; maximumAge?: number },
+    callback: (
+      position: { coords: { latitude: number; longitude: number; accuracy?: number } } | null,
+      err?: any
+    ) => void
+  ) => Promise<string>;
+  clearWatch: (opts: { id: string }) => Promise<void>;
+}
+
+function getNativeGeolocationPlugin(): CapacitorGeolocationPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as any).Capacitor;
+  if (!cap?.isNativePlatform?.()) return null;
+  const plugin = cap?.Plugins?.Geolocation;
+  if (plugin && typeof plugin.getCurrentPosition === 'function') {
+    return plugin as CapacitorGeolocationPlugin;
+  }
+  return null;
+}
+
 export async function queryBrowserLocationPermission(): Promise<'granted' | 'denied' | 'prompt' | 'unsupported'> {
+  const nativeGeo = getNativeGeolocationPlugin();
+  if (nativeGeo) {
+    try {
+      const status = await nativeGeo.checkPermissions();
+      const state = status?.location || status?.coarseLocation || 'prompt';
+      if (state === 'granted' || state === 'denied') return state;
+      return 'prompt';
+    } catch {
+      return 'prompt';
+    }
+  }
+
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
     return 'unsupported';
   }
@@ -45,37 +86,39 @@ export async function queryBrowserLocationPermission(): Promise<'granted' | 'den
       }
     }
   } catch {
-    // Safari / older WebViews may not support permissions.query('geolocation')
+    // Safari / WebViews may not support permissions.query('geolocation')
   }
   return 'prompt';
 }
 
-function mapGeolocationError(error: GeolocationPositionError): LocationDetectionError {
-  switch (error.code) {
-    case error.PERMISSION_DENIED:
-      return new LocationDetectionError(
-        'PERMISSION_DENIED',
-        'Location access was denied. Enable Location Services in your browser or device settings to detect your live location.'
-      );
-    case error.POSITION_UNAVAILABLE:
-      return new LocationDetectionError(
-        'POSITION_UNAVAILABLE',
-        'Unable to determine your GPS position right now. Check that GPS / Location Services are turned on.'
-      );
-    case error.TIMEOUT:
-      return new LocationDetectionError(
-        'TIMEOUT',
-        'Location request timed out. Move to an open area or try again.'
-      );
-    default:
-      return new LocationDetectionError(
-        'UNKNOWN',
-        error.message || 'Could not detect your current location.'
-      );
+function mapGeolocationError(error: any): LocationDetectionError {
+  const msgLower = String(error?.message || '').toLowerCase();
+
+  if (error?.code === 1 || msgLower.includes('denied') || msgLower.includes('permission')) {
+    return new LocationDetectionError(
+      'PERMISSION_DENIED',
+      'Location access was denied. Enable Location permission for AgroBot in your phone Settings > Apps > AgroBot > Permissions (or browser settings) and try again.'
+    );
   }
+  if (error?.code === 2 || msgLower.includes('unavailable') || msgLower.includes('disabled') || msgLower.includes('location services')) {
+    return new LocationDetectionError(
+      'POSITION_UNAVAILABLE',
+      'Unable to get a GPS lock. Please turn ON Location / GPS in your phone quick settings and try again.'
+    );
+  }
+  if (error?.code === 3 || msgLower.includes('timeout') || msgLower.includes('timed out')) {
+    return new LocationDetectionError(
+      'TIMEOUT',
+      'Location request timed out. Move near a window or open sky and tap Refresh.'
+    );
+  }
+  return new LocationDetectionError(
+    'UNKNOWN',
+    error?.message || 'Could not detect your current location.'
+  );
 }
 
-export function detectDevicePosition(timeoutMs = 15000): Promise<DetectedCoordinates> {
+function getBrowserPositionOnce(enableHighAccuracy: boolean, timeoutMs: number): Promise<DetectedCoordinates> {
   return new Promise((resolve, reject) => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       reject(
@@ -102,7 +145,7 @@ export function detectDevicePosition(timeoutMs = 15000): Promise<DetectedCoordin
         reject(mapGeolocationError(error));
       },
       {
-        enableHighAccuracy: true,
+        enableHighAccuracy,
         timeout: timeoutMs,
         maximumAge: 15000,
       }
@@ -110,10 +153,130 @@ export function detectDevicePosition(timeoutMs = 15000): Promise<DetectedCoordin
   });
 }
 
+export async function detectDevicePosition(timeoutMs = 15000): Promise<DetectedCoordinates> {
+  // Native Android / iOS Capacitor Geolocation (triggers real OS runtime permission prompt)
+  const nativeGeo = getNativeGeolocationPlugin();
+  if (nativeGeo) {
+    try {
+      const current = await nativeGeo.checkPermissions();
+      const isGranted =
+        current?.location === 'granted' || current?.coarseLocation === 'granted';
+      if (!isGranted) {
+        const requested = await nativeGeo.requestPermissions({
+          permissions: ['location', 'coarseLocation'],
+        });
+        const grantedAfterRequest =
+          requested?.location === 'granted' || requested?.coarseLocation === 'granted';
+        if (!grantedAfterRequest) {
+          throw new LocationDetectionError(
+            'PERMISSION_DENIED',
+            'Location permission was denied. Enable Location permission for AgroBot in your phone Settings > Apps > AgroBot > Permissions.'
+          );
+        }
+      }
+
+      try {
+        const pos = await nativeGeo.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: timeoutMs,
+          maximumAge: 15000,
+        });
+        return {
+          latitude: Number(pos.coords.latitude.toFixed(6)),
+          longitude: Number(pos.coords.longitude.toFixed(6)),
+          accuracy:
+            typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy)
+              ? Math.round(pos.coords.accuracy)
+              : null,
+        };
+      } catch (highAccErr) {
+        const mapped = mapGeolocationError(highAccErr);
+        if (mapped.code === 'PERMISSION_DENIED') throw mapped;
+        // Fallback to network/coarse location when indoors
+        const pos = await nativeGeo.getCurrentPosition({
+          enableHighAccuracy: false,
+          timeout: timeoutMs,
+          maximumAge: 30000,
+        });
+        return {
+          latitude: Number(pos.coords.latitude.toFixed(6)),
+          longitude: Number(pos.coords.longitude.toFixed(6)),
+          accuracy:
+            typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy)
+              ? Math.round(pos.coords.accuracy)
+              : null,
+        };
+      }
+    } catch (err) {
+      if (err instanceof LocationDetectionError) throw err;
+      throw mapGeolocationError(err);
+    }
+  }
+
+  // Standard Web / PWA Geolocation with coarse fallback if high-accuracy times out indoors
+  try {
+    return await getBrowserPositionOnce(true, timeoutMs);
+  } catch (err) {
+    if (
+      err instanceof LocationDetectionError &&
+      (err.code === 'TIMEOUT' || err.code === 'POSITION_UNAVAILABLE')
+    ) {
+      return await getBrowserPositionOnce(false, timeoutMs);
+    }
+    throw err;
+  }
+}
+
 export function watchDevicePosition(
   onUpdate: (coords: DetectedCoordinates) => void,
   onError: (err: LocationDetectionError) => void
 ): () => void {
+  const nativeGeo = getNativeGeolocationPlugin();
+  if (nativeGeo) {
+    let cancelled = false;
+    let watchId: string | null = null;
+
+    nativeGeo
+      .watchPosition(
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 },
+        (position, err) => {
+          if (cancelled) return;
+          if (err) {
+            onError(mapGeolocationError(err));
+            return;
+          }
+          if (position?.coords) {
+            onUpdate({
+              latitude: Number(position.coords.latitude.toFixed(6)),
+              longitude: Number(position.coords.longitude.toFixed(6)),
+              accuracy:
+                typeof position.coords.accuracy === 'number' &&
+                Number.isFinite(position.coords.accuracy)
+                  ? Math.round(position.coords.accuracy)
+                  : null,
+            });
+          }
+        }
+      )
+      .then((id) => {
+        if (cancelled) {
+          nativeGeo.clearWatch({ id }).catch(() => {});
+        } else {
+          watchId = id;
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) onError(mapGeolocationError(err));
+      });
+
+    return () => {
+      cancelled = true;
+      if (watchId) {
+        nativeGeo.clearWatch({ id: watchId }).catch(() => {});
+      }
+    };
+  }
+
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
     onError(
       new LocationDetectionError(
