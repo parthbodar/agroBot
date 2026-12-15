@@ -57,8 +57,23 @@ export interface UserProfile {
 const DEFAULT_NATIVE_API_BASE =
   'https://ais-pre-qv2pckyj636cn5iic2kml3-787783873468.asia-southeast1.run.app';
 
+function normalizeApiBase(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^['"`]+|['"`]+$/g, '')
+    .trim()
+    .replace(/\/api\/health\/?$/i, '')
+    .replace(/\/api\/?$/i, '')
+    .replace(/\/+$/, '');
+  if (!cleaned) return '';
+  if (/^https?:\/\//i.test(cleaned)) {
+    return cleaned;
+  }
+  return `https://${cleaned}`;
+}
+
 export function resolveApiUrl(path: string): string {
-  const configuredBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  const configuredBase = normalizeApiBase(import.meta.env.VITE_API_BASE_URL || '');
   if (configuredBase) {
     return `${configuredBase}${path}`;
   }
@@ -72,6 +87,28 @@ export function resolveApiUrl(path: string): string {
     return `${DEFAULT_NATIVE_API_BASE}${path}`;
   }
   return path;
+}
+
+function describeEndpointHint(fullUrl: string): string {
+  try {
+    const parsed = new URL(
+      fullUrl,
+      typeof window !== 'undefined' ? window.location.origin : 'https://localhost'
+    );
+    const host = parsed.host;
+    if (host.startsWith('ais-dev-') || host.startsWith('ais-pre-')) {
+      return `The URL (${host}) is a private AI Studio preview that requires Google login. Deploy/Publish AgroBot to a public Cloud Run or Render URL and set that URL as VITE_API_BASE_URL in GitHub Secrets.`;
+    }
+    if (host.includes('github.com') || host.includes('github.io')) {
+      return `The URL (${host}) is a static GitHub page, not the Node.js AgroBot server. Deploy AgroBot to Cloud Run, Render, or Railway and set that public URL as VITE_API_BASE_URL.`;
+    }
+    if (host === 'localhost' || host.startsWith('localhost:')) {
+      return `VITE_API_BASE_URL was missing or invalid when the APK was built. Add your public deployed backend URL as VITE_API_BASE_URL in GitHub Secrets and rebuild the APK.`;
+    }
+    return `Server (${host}) returned a non-JSON page instead of the AgroBot API. Verify ${parsed.origin}/api/health returns {"status":"ok"} in an incognito browser, then rebuild the APK.`;
+  } catch {
+    return 'Check that VITE_API_BASE_URL in GitHub Secrets is a valid public https:// URL (without quotes) and rebuild the APK.';
+  }
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
@@ -88,7 +125,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     });
   } catch {
     throw new Error(
-      "Cannot reach the AgroBot AI server. Make sure your phone is online, your app backend is published publicly, and VITE_API_BASE_URL is configured in your GitHub build secrets."
+      `Cannot connect to AgroBot AI server. ${describeEndpointHint(fullUrl)}`
     );
   }
 
@@ -100,7 +137,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   if (!response.ok) {
     if (response.status === 401 || response.status === 403 || !data) {
       throw new Error(
-        `AgroBot AI server returned status ${response.status}. Publish your AgroBot app publicly (or set VITE_API_BASE_URL in GitHub Secrets to your public backend URL) and rebuild the APK.`
+        `AgroBot server error (${response.status}). ${describeEndpointHint(fullUrl)}`
       );
     }
     const message =
@@ -110,9 +147,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   }
 
   if (!data) {
-    throw new Error(
-      "AgroBot AI server returned an unexpected response (possibly a login page). Publish your backend publicly and set VITE_API_BASE_URL in GitHub Secrets."
-    );
+    throw new Error(describeEndpointHint(fullUrl));
   }
 
   return data as T;

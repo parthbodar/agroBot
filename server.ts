@@ -90,7 +90,7 @@ async function handleDownloadMobileProject(_req: express.Request, res: express.R
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = process.env.NODE_ENV === "production" ? Number(process.env.PORT) || 3000 : 3000;
 
   app.use(express.json({ limit: "25mb" }));
 
@@ -477,6 +477,11 @@ async function startServer() {
     // This is where logic to aggregate Firestore data and prepare an email would go
     // For now, it's a placeholder to satisfy the "save in server" requirement conceptually
     res.json({ message: "Aggregation triggered. Reports will be sent to parthbodar777@gmail.com" });
+  });
+
+  // Ensure any unmatched /api/* route always returns JSON (never HTML)
+  app.all("/api/*", (_req, res) => {
+    res.status(404).json({ error: "API endpoint not found." });
   });
 
   // Vite middleware for development
