@@ -97,6 +97,8 @@ async function startServer() {
   // Allow native Capacitor Android & iOS WebView origins to reach backend /api/* routes
   const isAllowedNativeOrigin = (origin: string): boolean => {
     return (
+      origin === "https://data-science-4f781.web.app" ||
+      origin === "https://data-science-4f781.firebaseapp.com" ||
       origin === "https://localhost" ||
       origin === "http://localhost" ||
       origin === "capacitor://localhost" ||

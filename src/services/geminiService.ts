@@ -66,10 +66,24 @@ function normalizeApiBase(raw: string): string {
     .replace(/\/api\/?$/i, '')
     .replace(/\/+$/, '');
   if (!cleaned) return '';
-  if (/^https?:\/\//i.test(cleaned)) {
-    return cleaned;
+
+  // Reject env-var names / placeholders accidentally pasted into GitHub Secrets
+  if (/^vite_/i.test(cleaned) || /^[A-Z][A-Z0-9_]+$/.test(cleaned) || /\s/.test(cleaned)) {
+    return '';
   }
-  return `https://${cleaned}`;
+
+  const candidate = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase();
+    const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+    if (!host || (!isLocalHost && !host.includes('.'))) {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
 }
 
 export function resolveApiUrl(path: string): string {
@@ -89,21 +103,29 @@ export function resolveApiUrl(path: string): string {
   return path;
 }
 
-function describeEndpointHint(fullUrl: string): string {
+function describeEndpointHint(fullUrl: string, isNetworkFailure = false): string {
+  const rawConfigured = (import.meta.env.VITE_API_BASE_URL || '').trim();
+  if (rawConfigured && !normalizeApiBase(rawConfigured)) {
+    return `GitHub Secret VITE_API_BASE_URL was set to an invalid value ("${rawConfigured.slice(0, 60)}"). Replace VITE_API_BASE_URL in GitHub Secrets with your published AgroBot server https:// URL and rebuild the APK.`;
+  }
+
   try {
     const parsed = new URL(
       fullUrl,
-      typeof window !== 'undefined' ? window.location.origin : 'https://localhost'
+      typeof window !== 'undefined' ? window.location.origin : 'https://data-science-4f781.web.app'
     );
     const host = parsed.host;
     if (host.startsWith('ais-dev-') || host.startsWith('ais-pre-')) {
-      return `The URL (${host}) is a private AI Studio preview that requires Google login. Deploy/Publish AgroBot to a public Cloud Run or Render URL and set that URL as VITE_API_BASE_URL in GitHub Secrets.`;
+      return `The URL (${host}) is a private AI Studio preview that requires Google login. Publish/Deploy AgroBot to a public Cloud Run or Render URL and set that URL as VITE_API_BASE_URL in GitHub Secrets, then rebuild the APK.`;
     }
     if (host.includes('github.com') || host.includes('github.io')) {
       return `The URL (${host}) is a static GitHub page, not the Node.js AgroBot server. Deploy AgroBot to Cloud Run, Render, or Railway and set that public URL as VITE_API_BASE_URL.`;
     }
-    if (host === 'localhost' || host.startsWith('localhost:')) {
+    if (host === 'localhost' || host.startsWith('localhost:') || host === 'data-science-4f781.web.app') {
       return `VITE_API_BASE_URL was missing or invalid when the APK was built. Add your public deployed backend URL as VITE_API_BASE_URL in GitHub Secrets and rebuild the APK.`;
+    }
+    if (isNetworkFailure) {
+      return `Could not reach ${parsed.origin}. Check your phone internet connection and verify ${parsed.origin}/api/health opens cleanly in an incognito browser.`;
     }
     return `Server (${host}) returned a non-JSON page instead of the AgroBot API. Verify ${parsed.origin}/api/health returns {"status":"ok"} in an incognito browser, then rebuild the APK.`;
   } catch {
@@ -125,7 +147,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     });
   } catch {
     throw new Error(
-      `Cannot connect to AgroBot AI server. ${describeEndpointHint(fullUrl)}`
+      `Cannot connect to AgroBot AI server. ${describeEndpointHint(fullUrl, true)}`
     );
   }
 
@@ -137,7 +159,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   if (!response.ok) {
     if (response.status === 401 || response.status === 403 || !data) {
       throw new Error(
-        `AgroBot server error (${response.status}). ${describeEndpointHint(fullUrl)}`
+        `AgroBot server error (${response.status}). ${describeEndpointHint(fullUrl, false)}`
       );
     }
     const message =
@@ -147,7 +169,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   }
 
   if (!data) {
-    throw new Error(describeEndpointHint(fullUrl));
+    throw new Error(describeEndpointHint(fullUrl, false));
   }
 
   return data as T;

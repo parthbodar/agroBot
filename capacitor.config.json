@@ -4,6 +4,7 @@
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {
+    "hostname": "data-science-4f781.web.app",
     "androidScheme": "https",
     "iosScheme": "https",
     "cleartext": false

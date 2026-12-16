@@ -117,6 +117,16 @@ function formatSignInMethodNames(methods: string[]): string {
   return labels.join(' or ');
 }
 
+function isNativeCapacitorApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as any;
+  return (
+    Boolean(win?.Capacitor?.isNativePlatform?.()) ||
+    window.location.protocol === 'capacitor:' ||
+    window.location.protocol === 'ionic:'
+  );
+}
+
 export const AuthPage: React.FC<AuthPageProps> = ({
   onSuccess,
   onRegistrationFlowChange,
@@ -173,10 +183,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     providerType: 'google' | 'microsoft'
   ) => {
     const code = err?.code || '';
+    const rawMsg = String(err?.message || '').toLowerCase();
     const providerLabel = providerType === 'microsoft' ? 'Microsoft' : 'Google';
+    const isNativeCapacitor = isNativeCapacitorApp();
 
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       setError(`${providerLabel} sign-in window was closed before completing.`);
+      return;
+    }
+
+    if (
+      rawMsg.includes('disallowed_useragent') ||
+      (isNativeCapacitor &&
+        (code === 'auth/unauthorized-domain' ||
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/web-storage-unsupported' ||
+          code === 'auth/internal-error'))
+    ) {
+      setError(
+        providerType === 'google'
+          ? 'Google Sign-In is restricted inside mobile APK WebViews by Google security policy. Please sign in with your Email & Password above (or tap Register to create a new account).'
+          : 'Microsoft Sign-In could not open inside the mobile app WebView. Please sign in with Email & Password above or tap Register to create an account.'
+      );
       return;
     }
 
@@ -190,6 +219,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
 
     if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+      if (isNativeCapacitor) {
+        setError(
+          providerType === 'microsoft'
+            ? 'Microsoft Sign-In is not enabled for this app yet. Please use Email & Password above or tap Register to create an account.'
+            : 'Google Sign-In is currently unavailable. Please sign in with Email & Password above.'
+        );
+        return;
+      }
       setDisabledProviderLabel(providerLabel);
       setError(
         providerType === 'microsoft'
@@ -217,27 +254,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         }
       }
       setError('An account already exists with this email using a different sign-in method (such as Email & Password or Google).');
-      return;
-    }
-
-    const rawMsg = String(err?.message || '').toLowerCase();
-    const isNativeCapacitor =
-      typeof window !== 'undefined' &&
-      Boolean((window as any).Capacitor?.isNativePlatform?.());
-
-    if (
-      rawMsg.includes('disallowed_useragent') ||
-      (isNativeCapacitor &&
-        (code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment' ||
-          code === 'auth/web-storage-unsupported' ||
-          code === 'auth/internal-error'))
-    ) {
-      setError(
-        providerType === 'google'
-          ? 'Google blocks browser OAuth popups inside Android APK WebViews. Please sign in or create an account with Email & Password below in the APK, or open AgroBot in Chrome for Google sign-in.'
-          : 'Microsoft browser OAuth popup could not open inside the Android APK WebView. Please sign in with Email & Password below or use AgroBot in your mobile browser.'
-      );
       return;
     }
 
@@ -515,9 +531,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     onRegistrationFlowChange?.(false);
 
     const provider = providerType === 'google' ? googleProvider : microsoftProvider;
-    const isNativeCapacitor =
-      typeof window !== 'undefined' &&
-      Boolean((window as any).Capacitor?.isNativePlatform?.());
+    const isNativeCapacitor = isNativeCapacitorApp();
     const isAndroidWebView =
       isNativeCapacitor &&
       typeof navigator !== 'undefined' &&
@@ -587,6 +601,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           </>
         )}
       </button>
+
+      {isNativeCapacitorApp() && (
+        <p className="text-[11px] text-center text-[#526557] px-2 pt-0.5 leading-snug">
+          For the fastest sign-in inside the mobile APK, use Email &amp; Password above.
+        </p>
+      )}
     </div>
   );
 

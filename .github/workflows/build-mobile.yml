@@ -34,6 +34,23 @@ jobs:
       - name: Install Capacitor 7 Android, Geolocation & Camera
         run: npm install --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/geolocation@7 @capacitor/camera@7
 
+      - name: Validate VITE_API_BASE_URL secret
+        env:
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+        run: |
+          node -e '
+            const raw = (process.env.VITE_API_BASE_URL || "").trim();
+            if (!raw) {
+              console.log("::warning::VITE_API_BASE_URL secret is empty. Set it to your public deployed AgroBot https:// URL before releasing.");
+              process.exit(0);
+            }
+            if (/^vite_/i.test(raw) || /^[A-Z0-9_]+$/.test(raw) || !raw.includes(".")) {
+              console.error("::error::Invalid VITE_API_BASE_URL secret (" + raw + "). It must be a full public https:// URL (e.g. https://your-agrobot-app.run.app), not a variable name like VITE_GOOGLE_MAPS_API_KEY.");
+              process.exit(1);
+            }
+            console.log("VITE_API_BASE_URL format looks valid.");
+          '
+
       - name: Build web bundle
         run: npm run build
         env:
