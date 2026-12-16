@@ -24,6 +24,13 @@ import {
   Leaf
 } from 'lucide-react';
 import { analyzeCropImages, UserProfile } from '../services/geminiService';
+import {
+  ProcessedCropImage,
+  CameraCaptureError,
+  compressImageFile,
+  captureNativeCameraPhoto,
+  pickNativeGalleryPhotos,
+} from '../services/imageService';
 import { PESTS } from './PestDatabaseModal';
 import { getMarkerIcon } from './DiagnosticIcons';
 
@@ -51,40 +58,81 @@ export default function PestScoutingModal({
   onOpenDatabaseEntry
 }: PestScoutingModalProps) {
   const [step, setStep] = useState<ScoutingStep>('upload');
-  const [selectedImages, setSelectedImages] = useState<{ data: string; mimeType: string; preview: string }[]>([]);
+  const [selectedImages, setSelectedImages] = useState<ProcessedCropImage[]>([]);
+  const [isProcessingImages, setIsProcessingImages] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? (Array.from(e.target.files) as File[]) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
 
-    const newImages: { data: string; mimeType: string; preview: string }[] = [];
-    let processedFiles = 0;
+    setError(null);
+    setIsProcessingImages(true);
+    try {
+      const processed: ProcessedCropImage[] = [];
+      for (const file of files.slice(0, 6)) {
+        if (file.type && !file.type.startsWith('image/')) {
+          setError('Please upload valid image files.');
+          continue;
+        }
+        processed.push(await compressImageFile(file));
+      }
+      if (processed.length > 0) {
+        setSelectedImages(prev => [...prev, ...processed]);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Could not read the selected photo. Please try a JPG or PNG file.');
+    } finally {
+      setIsProcessingImages(false);
+    }
+  };
 
-    (Array.from(files) as File[]).forEach((file) => {
-      if (!file.type.startsWith('image/')) {
-        setError("Please upload valid image files.");
+  const handleCaptureCamera = async (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setError(null);
+    setIsProcessingImages(true);
+    try {
+      const nativeResult = await captureNativeCameraPhoto();
+      if (nativeResult.handled) {
+        if (!nativeResult.cancelled && nativeResult.image) {
+          setSelectedImages(prev => [...prev, nativeResult.image!]);
+        }
         return;
       }
+      cameraInputRef.current?.click();
+    } catch (err: any) {
+      if (err instanceof CameraCaptureError) {
+        setError(err.message);
+      } else {
+        setError(err?.message || 'Unable to open camera. Try uploading from gallery.');
+      }
+    } finally {
+      setIsProcessingImages(false);
+    }
+  };
 
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64 = reader.result as string;
-        newImages.push({
-          data: base64.split(',')[1],
-          mimeType: file.type,
-          preview: base64
-        });
-        processedFiles++;
-        if (processedFiles === files.length) {
-          setSelectedImages(prev => [...prev, ...newImages]);
-          setError(null);
+  const handlePickGallery = async (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setError(null);
+    try {
+      const nativeResult = await pickNativeGalleryPhotos();
+      if (nativeResult.handled) {
+        if (!nativeResult.cancelled && nativeResult.images && nativeResult.images.length > 0) {
+          setSelectedImages(prev => [...prev, ...nativeResult.images!]);
         }
-      };
-      reader.readAsDataURL(file);
-    });
+        return;
+      }
+    } catch (err: any) {
+      if (err instanceof CameraCaptureError) {
+        setError(err.message);
+        return;
+      }
+    }
+    fileInputRef.current?.click();
   };
 
   const startAnalysis = async () => {
@@ -146,24 +194,55 @@ export default function PestScoutingModal({
                 animate={{ opacity: 1 }}
                 className="space-y-5 md:space-y-8"
               >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleImageUpload}
+                  multiple
+                />
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={handleImageUpload}
+                />
                 {selectedImages.length === 0 ? (
-                  <div 
-                    onClick={() => fileInputRef.current?.click()}
-                    className="border-2 border-dashed border-black/10 rounded-xl p-6 min-[390px]:p-8 sm:p-12 text-center hover:border-emerald-500/50 hover:bg-emerald-50/10 cursor-pointer transition-all group"
-                  >
-                    <div className="w-14 h-14 sm:w-16 sm:h-16 bg-white rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6 shadow-sm group-hover:scale-110 transition-transform">
-                      <Upload className="w-6 h-6 text-emerald-600" />
+                  <div className="border-2 border-dashed border-black/10 rounded-xl p-6 min-[390px]:p-8 sm:p-10 text-center bg-white/50 space-y-5">
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 bg-white rounded-full flex items-center justify-center mx-auto shadow-sm">
+                      {isProcessingImages ? (
+                        <Loader2 className="w-6 h-6 text-emerald-600 animate-spin" />
+                      ) : (
+                        <Camera className="w-6 h-6 text-emerald-600" />
+                      )}
                     </div>
-                    <h3 className="font-serif text-lg sm:text-xl italic mb-2">Capture or Upload Sample(s)</h3>
-                    <p className="text-xs sm:text-sm text-black/40 max-w-xs mx-auto font-serif">Upload clear photos of the pest or crop damage for AI identification. You can upload multiple images for better accuracy.</p>
-                    <input 
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={handleImageUpload}
-                      multiple
-                    />
+                    <div>
+                      <h3 className="font-serif text-lg sm:text-xl italic mb-2">Capture or Upload Sample(s)</h3>
+                      <p className="text-xs sm:text-sm text-black/40 max-w-xs mx-auto font-serif">Take a clear photo of the pest or leaf damage, or upload from your device gallery.</p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={handleCaptureCamera}
+                        disabled={isProcessingImages}
+                        className="min-h-[44px] px-5 py-2.5 bg-[#2D4635] text-white rounded-xl text-xs font-semibold hover:bg-emerald-900 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                      >
+                        <Camera className="w-4 h-4 shrink-0" />
+                        <span>Take Camera Photo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handlePickGallery}
+                        disabled={isProcessingImages}
+                        className="min-h-[44px] px-5 py-2.5 bg-white border border-black/15 text-[#1A1A1A] rounded-xl text-xs font-semibold hover:bg-black/5 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                      >
+                        <Upload className="w-4 h-4 shrink-0" />
+                        <span>Upload from Gallery</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-6">
@@ -185,19 +264,12 @@ export default function PestScoutingModal({
                         </div>
                       ))}
                       <button 
-                        onClick={() => fileInputRef.current?.click()}
+                        type="button"
+                        onClick={handlePickGallery}
                         className="aspect-square border-2 border-dashed border-black/10 rounded-xl flex flex-col items-center justify-center gap-2 hover:bg-black/5 transition-all text-black/40"
                       >
                         <Upload className="w-5 h-5" />
                         <span className="text-[10px] uppercase tracking-widest font-bold">Add More</span>
-                        <input 
-                          ref={fileInputRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={handleImageUpload}
-                          multiple
-                        />
                       </button>
                     </div>
                     

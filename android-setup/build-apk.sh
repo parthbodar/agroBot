@@ -3,7 +3,7 @@ set -euo pipefail
 
 echo "==> Installing project and Capacitor Android dependencies..."
 npm install --legacy-peer-deps
-npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/geolocation@7
+npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/geolocation@7 @capacitor/camera@7
 
 echo "==> Building production web bundle..."
 npm run build
@@ -24,6 +24,7 @@ node -e '
     "android.permission.ACCESS_COARSE_LOCATION",
     "android.permission.ACCESS_FINE_LOCATION",
     "android.permission.CAMERA",
+    "android.permission.READ_MEDIA_IMAGES",
     "android.permission.RECORD_AUDIO"
   ];
   let inject = "";
@@ -32,8 +33,17 @@ node -e '
       inject += `    <uses-permission android:name="${perm}" />\n`;
     }
   }
+  if (!xml.includes("android.permission.READ_EXTERNAL_STORAGE")) {
+    inject += `    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n`;
+  }
   if (!xml.includes("android.hardware.location.gps")) {
     inject += `    <uses-feature android:name="android.hardware.location.gps" android:required="false" />\n`;
+  }
+  if (!xml.includes("android.hardware.camera")) {
+    inject += `    <uses-feature android:name="android.hardware.camera" android:required="false" />\n`;
+  }
+  if (!xml.includes("android.media.action.IMAGE_CAPTURE")) {
+    inject += `    <queries>\n        <intent>\n            <action android:name="android.media.action.IMAGE_CAPTURE" />\n        </intent>\n    </queries>\n`;
   }
   if (inject) {
     xml = xml.replace("</manifest>", `${inject}</manifest>`);

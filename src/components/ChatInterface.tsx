@@ -72,6 +72,14 @@ import {
   distanceMeters,
   LocationDetectionError,
 } from '../services/locationService';
+import {
+  ProcessedCropImage,
+  CameraCaptureError,
+  compressImageFile,
+  captureNativeCameraPhoto,
+  pickNativeGalleryPhotos,
+  buildFirestoreImageThumbnails,
+} from '../services/imageService';
 import { jsPDF } from 'jspdf';
 import { nanoid } from 'nanoid';
 import { 
@@ -81,6 +89,7 @@ import {
   signInWithPopup, 
   onAuthStateChanged, 
   signOut,
+  ensureUserProfileDocument,
   User as FirebaseUser,
   doc,
   getDoc,
@@ -412,7 +421,8 @@ export default function ChatInterface() {
   const [locationPromptDismissed, setLocationPromptDismissed] = useState(false);
   const stopLocationWatchRef = useRef<(() => void) | null>(null);
   const lastTrackedRef = useRef<{ latitude: number; longitude: number; timestamp: number } | null>(null);
-  const [selectedImages, setSelectedImages] = useState<{ data: string; mimeType: string; preview: string }[]>([]);
+  const [selectedImages, setSelectedImages] = useState<ProcessedCropImage[]>([]);
+  const [isProcessingImages, setIsProcessingImages] = useState(false);
   const [isSoilModalOpen, setIsSoilModalOpen] = useState(false);
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false);
   const [isPestModalOpen, setIsPestModalOpen] = useState(false);
@@ -472,6 +482,40 @@ export default function ChatInterface() {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const shouldSyncProfileRef = useRef(false);
 
+  const sanitizeProfilePayloadForFirestore = (
+    profile: UserProfile,
+    favorites: TrackedCrop[]
+  ) => ({
+    location: (profile.location || 'Not Specified').trim().slice(0, 500) || 'Not Specified',
+    locationPermission:
+      profile.locationPermission === 'granted' || profile.locationPermission === 'denied'
+        ? profile.locationPermission
+        : ('prompt' as const),
+    liveLocation: profile.liveLocation
+      ? {
+          latitude: profile.liveLocation.latitude,
+          longitude: profile.liveLocation.longitude,
+          accuracy: profile.liveLocation.accuracy ?? null,
+          formattedAddress: (profile.liveLocation.formattedAddress || '').slice(0, 300),
+          locality: (profile.liveLocation.locality || '').slice(0, 150),
+          region: (profile.liveLocation.region || '').slice(0, 150),
+          country: (profile.liveLocation.country || '').slice(0, 100),
+          placeId: (profile.liveLocation.placeId || '').slice(0, 200),
+          updatedAt: (profile.liveLocation.updatedAt || new Date().toISOString()).slice(0, 64),
+        }
+      : null,
+    typicalCrops: (profile.typicalCrops || 'Not Specified').trim().slice(0, 1000) || 'Not Specified',
+    farmingPractices:
+      (profile.farmingPractices || 'Traditional / Sustainable').trim().slice(0, 1000) ||
+      'Traditional / Sustainable',
+    weatherPatterns: (profile.weatherPatterns || 'Not Specified').trim().slice(0, 500) || 'Not Specified',
+    soilType: (profile.soilType || 'Not Specified').trim().slice(0, 500) || 'Not Specified',
+    waterSources: (profile.waterSources || 'Not Specified').trim().slice(0, 500) || 'Not Specified',
+    nearbyFlora: (profile.nearbyFlora || 'Not Specified').trim().slice(0, 500) || 'Not Specified',
+    favoriteCrops: Array.isArray(favorites) ? favorites.slice(0, 100) : [],
+    updatedAt: serverTimestamp(),
+  });
+
   // Auth listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -480,7 +524,7 @@ export default function ChatInterface() {
         shouldSyncProfileRef.current = false;
         setProfileLoaded(false);
         const profileRef = doc(db, 'users', currentUser.uid);
-        getDoc(profileRef).then((docSnap) => {
+        getDoc(profileRef).then(async (docSnap) => {
           if (docSnap.exists()) {
             const data = docSnap.data();
             const parsedPermission: LocationPermissionState =
@@ -503,6 +547,27 @@ export default function ChatInterface() {
             if (Array.isArray(data.favoriteCrops)) {
               setFavoriteCrops(data.favoriteCrops);
             }
+          } else {
+            let localProfile: Partial<UserProfile> = {};
+            let localFavorites: TrackedCrop[] = [];
+            try {
+              const savedProfile = localStorage.getItem('agrobot_profile');
+              if (savedProfile) localProfile = JSON.parse(savedProfile);
+              const savedFavs = localStorage.getItem('agrobot_favorites');
+              if (savedFavs) localFavorites = JSON.parse(savedFavs);
+            } catch {
+              // ignore malformed guest cache
+            }
+            await ensureUserProfileDocument(currentUser, {
+              location: localProfile.location,
+              typicalCrops: localProfile.typicalCrops,
+              farmingPractices: localProfile.farmingPractices,
+              weatherPatterns: localProfile.weatherPatterns,
+              soilType: localProfile.soilType,
+              waterSources: localProfile.waterSources,
+              nearbyFlora: localProfile.nearbyFlora,
+              favoriteCrops: Array.isArray(localFavorites) ? localFavorites : [],
+            });
           }
           setProfileLoaded(true);
         }).catch(err => {
@@ -582,7 +647,8 @@ export default function ChatInterface() {
 
   const handleSignIn = async () => {
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      await ensureUserProfileDocument(cred.user);
     } catch (error) {
       console.error("Sign in failed", error);
     }
@@ -638,19 +704,11 @@ export default function ChatInterface() {
       if (!shouldSyncProfileRef.current) return;
       shouldSyncProfileRef.current = false;
       const profileRef = doc(db, 'users', user.uid);
-      setDoc(profileRef, {
-        location: userProfile.location,
-        locationPermission: userProfile.locationPermission || 'prompt',
-        liveLocation: userProfile.liveLocation ?? null,
-        typicalCrops: userProfile.typicalCrops,
-        farmingPractices: userProfile.farmingPractices,
-        weatherPatterns: userProfile.weatherPatterns || "Not Specified",
-        soilType: userProfile.soilType || "Not Specified",
-        waterSources: userProfile.waterSources || "Not Specified",
-        nearbyFlora: userProfile.nearbyFlora || "Not Specified",
-        favoriteCrops: favoriteCrops,
-        updatedAt: serverTimestamp()
-      }, { merge: true }).catch(err => handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`));
+      setDoc(
+        profileRef,
+        sanitizeProfilePayloadForFirestore(userProfile, favoriteCrops),
+        { merge: true }
+      ).catch(err => handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`));
     } else {
       localStorage.setItem('agrobot_profile', JSON.stringify(userProfile));
       localStorage.setItem('agrobot_favorites', JSON.stringify(favoriteCrops));
@@ -691,19 +749,7 @@ export default function ChatInterface() {
       try {
         await setDoc(
           profileRef,
-          {
-            location: updatedProfile.location,
-            locationPermission: permission,
-            liveLocation: liveLoc,
-            typicalCrops: updatedProfile.typicalCrops || 'Not Specified',
-            farmingPractices: updatedProfile.farmingPractices || 'Traditional / Sustainable',
-            weatherPatterns: updatedProfile.weatherPatterns || 'Not Specified',
-            soilType: updatedProfile.soilType || 'Not Specified',
-            waterSources: updatedProfile.waterSources || 'Not Specified',
-            nearbyFlora: updatedProfile.nearbyFlora || 'Not Specified',
-            favoriteCrops,
-            updatedAt: serverTimestamp(),
-          },
+          sanitizeProfilePayloadForFirestore(updatedProfile, favoriteCrops),
           { merge: true }
         );
       } catch (err) {
@@ -819,12 +865,22 @@ export default function ChatInterface() {
     }
   }, [user]);
 
+  const sendManualRef = useRef<((manualText: string, imagesData?: ProcessedCropImage[]) => Promise<void>) | null>(null);
+
   // Quick Action listener for the Pest Scouting Modal
   useEffect(() => {
-    const handleQuickAction = (e: any) => {
-      const { prompt, image } = e.detail;
-      if (image) {
-        handleSendManual(prompt, image);
+    const handleQuickAction = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      const prompt = typeof detail.prompt === 'string' ? detail.prompt : '';
+      const rawImages: ProcessedCropImage[] | undefined = Array.isArray(detail.images)
+        ? detail.images
+        : Array.isArray(detail.image)
+          ? detail.image
+          : detail.image
+            ? [detail.image]
+            : undefined;
+      if (prompt && sendManualRef.current) {
+        sendManualRef.current(prompt, rawImages);
       }
     };
     window.addEventListener('agrobot_quick_action', handleQuickAction);
@@ -865,66 +921,193 @@ export default function ChatInterface() {
     ));
   };
 
-  const handleSendManual = async (manualText: string, imagesData?: { data: string; mimeType: string; preview: string }[]) => {
-    if (isLoading || !user) {
-      if (!user) handleSignIn();
+  const logNonFatalFirestoreIssue = (err: unknown, operationType: OperationType, path: string) => {
+    const activeAuthUser = auth.currentUser;
+    console.warn('Firestore persistence warning:', {
+      error: err instanceof Error ? err.message : String(err),
+      operationType,
+      path,
+      userId: activeAuthUser?.uid || null,
+    });
+  };
+
+  const appendOptimisticSessionMessages = (
+    targetSessionId: string,
+    titleFallback: string,
+    newMessages: ChatMessage[]
+  ) => {
+    setSessions(prev => {
+      const exists = prev.some(s => s.id === targetSessionId);
+      if (!exists) {
+        return [
+          {
+            id: targetSessionId,
+            title: titleFallback,
+            timestamp: Date.now(),
+            messages: newMessages,
+          },
+          ...prev,
+        ];
+      }
+      return prev.map(s =>
+        s.id === targetSessionId
+          ? { ...s, messages: [...(s.messages || []), ...newMessages] }
+          : s
+      );
+    });
+  };
+
+  const ensureSessionDocument = async (
+    uid: string,
+    initialTitle: string,
+    candidateSessionId: string | null
+  ): Promise<{ sessionId: string; firestoreReady: boolean }> => {
+    const safeTitle = (initialTitle || 'New Growth Cycle').slice(0, 200);
+    if (!candidateSessionId) {
+      const newSessionId = nanoid();
+      const sessionDocRef = doc(db, `users/${uid}/sessions`, newSessionId);
+      try {
+        await setDoc(sessionDocRef, {
+          title: safeTitle,
+          timestamp: Date.now(),
+          createdAt: serverTimestamp(),
+          userId: uid,
+        });
+        setCurrentSessionId(newSessionId);
+        return { sessionId: newSessionId, firestoreReady: true };
+      } catch (err) {
+        logNonFatalFirestoreIssue(err, OperationType.CREATE, `users/${uid}/sessions/${newSessionId}`);
+        setCurrentSessionId(newSessionId);
+        return { sessionId: newSessionId, firestoreReady: false };
+      }
+    }
+
+    const existingDocRef = doc(db, `users/${uid}/sessions`, candidateSessionId);
+    try {
+      const snap = await getDoc(existingDocRef);
+      if (!snap.exists()) {
+        await setDoc(existingDocRef, {
+          title: safeTitle,
+          timestamp: Date.now(),
+          createdAt: serverTimestamp(),
+          userId: uid,
+        });
+      }
+      return { sessionId: candidateSessionId, firestoreReady: true };
+    } catch (err) {
+      logNonFatalFirestoreIssue(err, OperationType.GET, `users/${uid}/sessions/${candidateSessionId}`);
+      return { sessionId: candidateSessionId, firestoreReady: false };
+    }
+  };
+
+  const handleSendManual = async (manualText: string, imagesData?: ProcessedCropImage[]) => {
+    const activeUser = auth.currentUser || user;
+    if (isLoading || !activeUser) {
+      if (!activeUser) handleSignIn();
       return;
     }
 
-    let sessionId = currentSessionId;
-    if (!sessionId) {
-      const newSessionId = nanoid();
-      const sessionDocRef = doc(db, `users/${user.uid}/sessions`, newSessionId);
-      try {
-        await setDoc(sessionDocRef, {
-          title: manualText.slice(0, 30) + (manualText.length > 30 ? '...' : ''),
-          timestamp: Date.now(),
-          createdAt: serverTimestamp(),
-          userId: user.uid
-        });
-        sessionId = newSessionId;
-        setCurrentSessionId(newSessionId);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/sessions/${newSessionId}`);
-        return;
-      }
-    }
-    
+    const activeUid = activeUser.uid;
+    const titleSnippet = manualText.slice(0, 30) + (manualText.length > 30 ? '...' : '');
+    const { sessionId, firestoreReady } = await ensureSessionDocument(
+      activeUid,
+      titleSnippet || 'New Growth Cycle',
+      currentSessionId
+    );
+
     setIsLoading(true);
     setChatError(null);
     setSelectedImages([]);
     setInput('');
 
+    const currentMessages = sessions.find(s => s.id === sessionId)?.messages || [];
+    const safeThumbnails = buildFirestoreImageThumbnails(imagesData);
+    const localImagePreviews = imagesData?.map(img => ({
+      preview: img.firestorePreview || img.preview,
+      mimeType: img.mimeType || 'image/jpeg',
+    }));
+
+    const sessionRef = `users/${activeUid}/sessions/${sessionId}`;
+    const messagesRef = collection(db, `${sessionRef}/messages`);
+    let savedUserMsgToFirestore = false;
+
+    if (firestoreReady && auth.currentUser?.uid === activeUid) {
+      try {
+        await addDoc(messagesRef, {
+          role: 'user',
+          text: manualText,
+          images: safeThumbnails,
+          timestamp: serverTimestamp(),
+        });
+        savedUserMsgToFirestore = true;
+      } catch (fsErr) {
+        logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
+      }
+    }
+
+    if (!savedUserMsgToFirestore) {
+      appendOptimisticSessionMessages(sessionId, titleSnippet || 'New Growth Cycle', [
+        {
+          role: 'user',
+          text: manualText,
+          images: localImagePreviews,
+          timestamp: Date.now(),
+        },
+      ]);
+    }
+
     try {
-      const sessionRef = `users/${user.uid}/sessions/${sessionId}`;
-      const messagesRef = collection(db, `${sessionRef}/messages`);
+      const response = await sendMessage(
+        [...currentMessages],
+        manualText,
+        imagesData ? imagesData.map(img => ({ data: img.data, mimeType: img.mimeType || 'image/jpeg' })) : undefined,
+        userProfile
+      );
 
-      // Add user message to Firestore
-      await addDoc(messagesRef, {
-        role: 'user', 
-        text: manualText,
-        images: imagesData ? imagesData.map(img => ({ preview: img.preview, mimeType: img.mimeType })) : null,
-        timestamp: serverTimestamp()
-      });
-
-      const currentMessages = sessions.find(s => s.id === sessionId)?.messages || [];
-      const response = await sendMessage([...currentMessages], manualText, imagesData ? imagesData.map(img => ({ data: img.data, mimeType: img.mimeType })) : undefined, userProfile);
-      
       const { cleanText, visualSummary } = parseVisualSummary(response);
 
-      // Add model response to Firestore
-      await addDoc(messagesRef, {
-        role: 'model',
-        text: cleanText,
-        visualSummary: visualSummary || null,
-        timestamp: serverTimestamp()
-      });
+      let savedModelMsgToFirestore = false;
+      if (firestoreReady && auth.currentUser?.uid === activeUid) {
+        try {
+          await addDoc(messagesRef, {
+            role: 'model',
+            text: cleanText,
+            visualSummary: visualSummary || null,
+            timestamp: serverTimestamp(),
+          });
+          savedModelMsgToFirestore = true;
+        } catch (fsErr) {
+          logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
+        }
 
-      // Update session title if first message
-      if (currentMessages.length === 0) {
-        await setDoc(doc(db, sessionRef), { title: manualText.slice(0, 30) + (manualText.length > 30 ? '...' : ''), timestamp: Date.now() }, { merge: true });
+        if (currentMessages.length === 0) {
+          try {
+            await setDoc(
+              doc(db, sessionRef),
+              {
+                title: titleSnippet || 'New Growth Cycle',
+                timestamp: Date.now(),
+                userId: activeUid,
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+          } catch (fsErr) {
+            logNonFatalFirestoreIssue(fsErr, OperationType.UPDATE, sessionRef);
+          }
+        }
       }
 
+      if (!savedModelMsgToFirestore) {
+        appendOptimisticSessionMessages(sessionId, titleSnippet || 'New Growth Cycle', [
+          {
+            role: 'model',
+            text: cleanText,
+            visualSummary,
+            timestamp: Date.now(),
+          },
+        ]);
+      }
     } catch (error: any) {
       console.error('Failed to get response:', error);
       setChatError(error?.message || 'Unable to get a response from AgroBot right now. Please try again.');
@@ -933,8 +1116,24 @@ export default function ChatInterface() {
     }
   };
 
+  sendManualRef.current = handleSendManual;
 
-  const handleFileSelect = () => {
+  const handleFileSelect = async () => {
+    setChatError(null);
+    try {
+      const nativeResult = await pickNativeGalleryPhotos();
+      if (nativeResult.handled) {
+        if (!nativeResult.cancelled && nativeResult.images && nativeResult.images.length > 0) {
+          setSelectedImages(prev => [...prev, ...nativeResult.images!]);
+        }
+        return;
+      }
+    } catch (err: any) {
+      if (err instanceof CameraCaptureError) {
+        setChatError(err.message);
+        return;
+      }
+    }
     fileInputRef.current?.click();
   };
 
@@ -1054,8 +1253,27 @@ export default function ChatInterface() {
     }));
   };
 
-  const handleCameraSelect = () => {
-    cameraInputRef.current?.click();
+  const handleCameraSelect = async () => {
+    setChatError(null);
+    setIsProcessingImages(true);
+    try {
+      const nativeResult = await captureNativeCameraPhoto();
+      if (nativeResult.handled) {
+        if (!nativeResult.cancelled && nativeResult.image) {
+          setSelectedImages(prev => [...prev, nativeResult.image!]);
+        }
+        return;
+      }
+      cameraInputRef.current?.click();
+    } catch (err: any) {
+      if (err instanceof CameraCaptureError) {
+        setChatError(err.message);
+      } else {
+        setChatError(err?.message || 'Could not access the camera. Please try uploading a photo from gallery.');
+      }
+    } finally {
+      setIsProcessingImages(false);
+    }
   };
 
   const isAdmin = user?.email === 'parthbodar777@gmail.com';
@@ -1201,98 +1419,145 @@ export default function ChatInterface() {
     doc.save(`AgroBot_Report_${date.replace(/\//g, '-')}.pdf`);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
-
-    (Array.from(files) as File[]).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64 = reader.result as string;
-        setSelectedImages(prev => [...prev, {
-          data: base64.split(',')[1],
-          mimeType: file.type,
-          preview: base64 // Store base64 for persistence
-        }]);
-      };
-      reader.readAsDataURL(file);
-    });
-    // Reset input so same file can be selected again
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? (Array.from(e.target.files) as File[]) : [];
+    // Reset input immediately so same file/photo can be retaken or selected again
     e.target.value = '';
+    if (files.length === 0) return;
+
+    setChatError(null);
+    setIsProcessingImages(true);
+    try {
+      const processed: ProcessedCropImage[] = [];
+      for (const file of files.slice(0, 6)) {
+        const compressed = await compressImageFile(file);
+        processed.push(compressed);
+      }
+      if (processed.length > 0) {
+        setSelectedImages(prev => [...prev, ...processed]);
+      }
+    } catch (err: any) {
+      console.error('Image processing failed:', err);
+      setChatError(err?.message || 'Could not process the selected photo. Please try a JPG or PNG image.');
+    } finally {
+      setIsProcessingImages(false);
+    }
   };
 
   const handleSend = async () => {
-    if ((!input.trim() && selectedImages.length === 0) || isLoading || !user) {
-      if (!user) handleSignIn();
+    const activeUser = auth.currentUser || user;
+    if ((!input.trim() && selectedImages.length === 0) || isLoading || isProcessingImages || !activeUser) {
+      if (!activeUser) handleSignIn();
       return;
     }
 
-    let sessionId = currentSessionId;
-    let isNewSession = false;
-
-    // Auto-create session if none exists
-    if (!sessionId) {
-      const newSessionId = nanoid();
-      const sessionRef = doc(db, `users/${user.uid}/sessions`, newSessionId);
-      try {
-        await setDoc(sessionRef, {
-          title: "New Growth Cycle",
-          timestamp: Date.now(),
-          createdAt: serverTimestamp(),
-          userId: user.uid
-        });
-        sessionId = newSessionId;
-        setCurrentSessionId(newSessionId);
-        isNewSession = true;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/sessions/${newSessionId}`);
-        return;
-      }
-    }
-
+    const activeUid = activeUser.uid;
     const userMessage = input.trim() || (selectedImages.length > 0 ? "Please identify the crop condition in these images." : "");
     const imagesToUpload = selectedImages;
-    
+    const titleSnippet = userMessage.slice(0, 30) + (userMessage.length > 30 ? '...' : '');
+
     setInput('');
     setSelectedImages([]);
     setChatError(null);
     setIsLoading(true);
 
+    const { sessionId, firestoreReady } = await ensureSessionDocument(
+      activeUid,
+      titleSnippet || 'New Growth Cycle',
+      currentSessionId
+    );
+
+    const sessionObj = sessions.find(s => s.id === sessionId);
+    const currentMessages = sessionObj?.messages || [];
+    const safeThumbnails = buildFirestoreImageThumbnails(imagesToUpload);
+    const localImagePreviews = imagesToUpload.map(img => ({
+      preview: img.firestorePreview || img.preview,
+      mimeType: img.mimeType || 'image/jpeg',
+    }));
+
+    const sessionRef = `users/${activeUid}/sessions/${sessionId}`;
+    const messagesRef = collection(db, `${sessionRef}/messages`);
+    let savedUserMsgToFirestore = false;
+
+    if (firestoreReady && auth.currentUser?.uid === activeUid) {
+      try {
+        await addDoc(messagesRef, {
+          role: 'user',
+          text: userMessage,
+          images: safeThumbnails,
+          timestamp: serverTimestamp(),
+        });
+        savedUserMsgToFirestore = true;
+      } catch (fsErr) {
+        logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
+      }
+    }
+
+    if (!savedUserMsgToFirestore) {
+      appendOptimisticSessionMessages(sessionId, titleSnippet || 'New Growth Cycle', [
+        {
+          role: 'user',
+          text: userMessage,
+          images: imagesToUpload.length > 0 ? localImagePreviews : undefined,
+          timestamp: Date.now(),
+        },
+      ]);
+    }
+
     try {
-      const sessionRef = `users/${user.uid}/sessions/${sessionId}`;
-      const messagesRef = collection(db, `${sessionRef}/messages`);
+      const response = await sendMessage(
+        [...currentMessages],
+        userMessage,
+        imagesToUpload.length > 0
+          ? imagesToUpload.map(img => ({ data: img.data, mimeType: img.mimeType || 'image/jpeg' }))
+          : undefined,
+        userProfile
+      );
 
-      // Add user message to Firestore
-      await addDoc(messagesRef, {
-        role: 'user',
-        text: userMessage,
-        images: imagesToUpload.length > 0 ? imagesToUpload.map(img => ({ preview: img.preview, mimeType: img.mimeType })) : null,
-        timestamp: serverTimestamp()
-      });
-
-      // If it's a new session, or we just created it, we might not have the full messages yet in state
-      // But we can just use the current one for immediate context
-      const sessionObj = sessions.find(s => s.id === sessionId);
-      const currentMessages = sessionObj?.messages || [];
-      
-      const response = await sendMessage([...currentMessages], userMessage, imagesToUpload.length > 0 ? imagesToUpload.map(img => ({ data: img.data, mimeType: img.mimeType })) : undefined, userProfile);
-      
       const { cleanText, visualSummary } = parseVisualSummary(response);
 
-      // Add model response to Firestore
-      await addDoc(messagesRef, {
-        role: 'model',
-        text: cleanText,
-        visualSummary: visualSummary || null,
-        timestamp: serverTimestamp()
-      });
+      let savedModelMsgToFirestore = false;
+      if (firestoreReady && auth.currentUser?.uid === activeUid) {
+        try {
+          await addDoc(messagesRef, {
+            role: 'model',
+            text: cleanText,
+            visualSummary: visualSummary || null,
+            timestamp: serverTimestamp(),
+          });
+          savedModelMsgToFirestore = true;
+        } catch (fsErr) {
+          logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
+        }
 
-      // Update session title if first message
-      if (currentMessages.length === 0) {
-        const title = userMessage.slice(0, 30) + (userMessage.length > 30 ? '...' : '');
-        await setDoc(doc(db, sessionRef), { title, timestamp: Date.now() }, { merge: true });
+        if (currentMessages.length === 0) {
+          try {
+            await setDoc(
+              doc(db, sessionRef),
+              {
+                title: titleSnippet || 'New Growth Cycle',
+                timestamp: Date.now(),
+                userId: activeUid,
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+          } catch (fsErr) {
+            logNonFatalFirestoreIssue(fsErr, OperationType.UPDATE, sessionRef);
+          }
+        }
       }
 
+      if (!savedModelMsgToFirestore) {
+        appendOptimisticSessionMessages(sessionId, titleSnippet || 'New Growth Cycle', [
+          {
+            role: 'model',
+            text: cleanText,
+            visualSummary,
+            timestamp: Date.now(),
+          },
+        ]);
+      }
     } catch (error: any) {
       console.error('Failed to get response:', error);
       setChatError(error?.message || 'Unable to get a response from AgroBot right now. Please try again.');
@@ -2128,6 +2393,12 @@ export default function ChatInterface() {
                 </button>
               </div>
             )}
+            {isProcessingImages && (
+              <div className="mb-2.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-900 text-xs flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700 shrink-0" />
+                <span>Preparing photo for crop diagnosis...</span>
+              </div>
+            )}
             <AnimatePresence>
               {selectedImages.length > 0 && (
                 <motion.div
@@ -2255,7 +2526,7 @@ export default function ChatInterface() {
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={(!input.trim() && selectedImages.length === 0) || isLoading}
+                  disabled={(!input.trim() && selectedImages.length === 0) || isLoading || isProcessingImages}
                   className={`sm:order-3 inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl text-sm font-semibold transition-colors shrink-0 whitespace-nowrap ${
                     input.trim() || selectedImages.length > 0
                       ? 'bg-[#1F3A2B] text-white hover:bg-[#14291E] shadow-xs'

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
@@ -14,22 +14,25 @@ import {
   CheckCircle2,
   ExternalLink,
   Leaf,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   auth,
-  db,
   googleProvider,
   microsoftProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
+  fetchSignInMethodsForEmail,
+  signOut,
   updateProfile,
-  doc,
-  getDoc,
-  setDoc,
-  serverTimestamp,
+  onAuthStateChanged,
+  ensureUserProfileDocument,
 } from '../services/firebase';
+import { resolveApiUrl } from '../services/geminiService';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   AgroBotLogoMark,
@@ -40,11 +43,13 @@ import {
 
 interface AuthPageProps {
   onSuccess: () => void;
+  onRegistrationFlowChange?: (pending: boolean) => void;
 }
 
 type AuthView = 'welcome' | 'login' | 'register' | 'forgot';
 
 const FIREBASE_AUTH_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
+const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
 const GoogleIcon = () => (
   <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -82,7 +87,40 @@ const INPUT_WRAPPER =
 const INPUT_FIELD =
   'w-full h-[46px] min-[390px]:h-12 bg-transparent pl-11 min-[390px]:pl-12 pr-4 text-[16px] text-[#14261A] placeholder:text-[14px] min-[390px]:placeholder:text-[15px] placeholder:text-[#78887D] outline-none rounded-full';
 
-export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
+function evaluatePasswordStrength(pw: string): { label: string; score: number; color: string } {
+  if (!pw) return { label: '', score: 0, color: 'bg-[#DCE4DA]' };
+  let score = 0;
+  if (pw.length >= 6) score += 1;
+  if (pw.length >= 10) score += 1;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
+  if (/\d/.test(pw) || /[^A-Za-z0-9]/.test(pw)) score += 1;
+
+  if (pw.length < 6) {
+    return { label: 'Too short (min 6 characters)', score: 1, color: 'bg-red-500' };
+  }
+  if (score <= 2) {
+    return { label: 'Fair password', score: 2, color: 'bg-amber-500' };
+  }
+  if (score === 3) {
+    return { label: 'Good password', score: 3, color: 'bg-emerald-500' };
+  }
+  return { label: 'Strong password', score: 4, color: 'bg-[#1B4324]' };
+}
+
+function formatSignInMethodNames(methods: string[]): string {
+  const labels = methods.map((m) => {
+    if (m === 'password') return 'Email & Password';
+    if (m === 'google.com') return 'Google';
+    if (m === 'microsoft.com') return 'Microsoft';
+    return m;
+  });
+  return labels.join(' or ');
+}
+
+export const AuthPage: React.FC<AuthPageProps> = ({
+  onSuccess,
+  onRegistrationFlowChange,
+}) => {
   const [view, setView] = useState<AuthView>('welcome');
 
   const [isLoading, setIsLoading] = useState(false);
@@ -92,6 +130,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [disabledProviderLabel, setDisabledProviderLabel] = useState<string | null>(null);
+  const [unauthorizedDomainHost, setUnauthorizedDomainHost] = useState<string | null>(null);
+  const [existingAccountEmailHint, setExistingAccountEmailHint] = useState<string | null>(null);
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -100,68 +140,175 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
 
   const emailInputRef = useRef<HTMLInputElement>(null);
+  const loginPasswordInputRef = useRef<HTMLInputElement>(null);
+
+  const passwordStrength = useMemo(() => evaluatePasswordStrength(password), [password]);
 
   const clearFeedback = () => {
     setError(null);
     setSuccessMessage(null);
     setDisabledProviderLabel(null);
+    setUnauthorizedDomainHost(null);
+    setExistingAccountEmailHint(null);
   };
 
-  const navigateTo = (nextView: AuthView) => {
-    clearFeedback();
+  const navigateTo = (nextView: AuthView, options?: { keepSuccess?: boolean; keepEmail?: boolean }) => {
+    setError(null);
+    setDisabledProviderLabel(null);
+    setUnauthorizedDomainHost(null);
+    setExistingAccountEmailHint(null);
+    if (!options?.keepSuccess) {
+      setSuccessMessage(null);
+    }
+    if (options?.keepEmail === false) {
+      setEmail('');
+    }
+    setPassword('');
+    setConfirmPassword('');
     setView(nextView);
   };
 
-  const ensureUserProfileDocument = async (
-    uid: string,
-    info: { email?: string | null; displayName?: string | null; mobileNumber?: string; photoURL?: string | null }
+  const handleSocialAuthError = async (
+    err: any,
+    providerType: 'google' | 'microsoft'
   ) => {
-    try {
-      const profileRef = doc(db, 'users', uid);
-      const snap = await getDoc(profileRef);
-      const trimmedPhone = info.mobileNumber?.trim().slice(0, 30);
+    const code = err?.code || '';
+    const providerLabel = providerType === 'microsoft' ? 'Microsoft' : 'Google';
 
-      if (!snap.exists()) {
-        const createPayload: Record<string, unknown> = {
-          uid,
-          email: (info.email || '').slice(0, 320),
-          displayName: (info.displayName || '').slice(0, 200),
-          location: 'Not Specified',
-          typicalCrops: 'Not Specified',
-          farmingPractices: 'Traditional / Sustainable',
-          role: 'user',
-          status: 'active',
-          createdAt: serverTimestamp(),
-          lastLogin: serverTimestamp(),
-        };
-        if (trimmedPhone) {
-          createPayload.mobileNumber = trimmedPhone;
-        }
-        if (info.photoURL) {
-          createPayload.photoURL = info.photoURL.slice(0, 2048);
-        }
-        await setDoc(profileRef, createPayload);
-      } else {
-        const updatePayload: Record<string, unknown> = {
-          lastLogin: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (info.displayName) {
-          updatePayload.displayName = info.displayName.slice(0, 200);
-        }
-        if (trimmedPhone) {
-          updatePayload.mobileNumber = trimmedPhone;
-        }
-        if (info.photoURL) {
-          updatePayload.photoURL = info.photoURL.slice(0, 2048);
-        }
-        await setDoc(profileRef, updatePayload, { merge: true });
-      }
-    } catch (profileErr) {
-      // Never block sign-in if Firestore profile initialization encounters a transient error
-      console.warn('Could not sync user profile document:', profileErr);
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      setError(`${providerLabel} sign-in window was closed before completing.`);
+      return;
     }
+
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+      setUnauthorizedDomainHost(host);
+      setError(
+        `This domain ("${host}") is not yet in Firebase Authorized Domains for ${providerLabel} sign-in. Add it in Firebase Console or sign in with Email & Password below.`
+      );
+      return;
+    }
+
+    if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+      setDisabledProviderLabel(providerLabel);
+      setError(
+        providerType === 'microsoft'
+          ? 'Microsoft sign-in is not enabled in Firebase Console yet. Enable Microsoft under Authentication -> Sign-in method, or use Google / Email sign-in.'
+          : 'Google sign-in is currently unavailable in Firebase Authentication settings. Please enable Google in Firebase Console or use Email & Password.'
+      );
+      return;
+    }
+
+    if (code === 'auth/account-exists-with-different-credential') {
+      const conflictEmail = (err?.customData?.email as string | undefined) || email.trim();
+      if (conflictEmail) {
+        setEmail(conflictEmail);
+        try {
+          const methods = await fetchSignInMethodsForEmail(auth, conflictEmail);
+          if (methods.length > 0) {
+            setExistingAccountEmailHint(conflictEmail);
+            setError(
+              `An account for ${conflictEmail} already exists using ${formatSignInMethodNames(methods)}. Sign in with that method below to open your account.`
+            );
+            return;
+          }
+        } catch {
+          // Fall back to generic message if sign-in methods lookup is restricted by email enumeration protection
+        }
+      }
+      setError('An account already exists with this email using a different sign-in method (such as Email & Password or Google).');
+      return;
+    }
+
+    const rawMsg = String(err?.message || '').toLowerCase();
+    const isNativeCapacitor =
+      typeof window !== 'undefined' &&
+      Boolean((window as any).Capacitor?.isNativePlatform?.());
+
+    if (
+      rawMsg.includes('disallowed_useragent') ||
+      (isNativeCapacitor &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/web-storage-unsupported' ||
+          code === 'auth/internal-error'))
+    ) {
+      setError(
+        providerType === 'google'
+          ? 'Google blocks browser OAuth popups inside Android APK WebViews. Please sign in or create an account with Email & Password below in the APK, or open AgroBot in Chrome for Google sign-in.'
+          : 'Microsoft browser OAuth popup could not open inside the Android APK WebView. Please sign in with Email & Password below or use AgroBot in your mobile browser.'
+      );
+      return;
+    }
+
+    if (code === 'auth/network-request-failed' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      setError(`Network error during ${providerLabel} sign-in. Please check your internet connection and try again.`);
+      return;
+    }
+
+    setError(
+      providerType === 'microsoft'
+        ? 'Microsoft sign-in could not be completed. Please try again or sign in with Email & Password.'
+        : 'Google sign-in could not be completed. Please try again or sign in with Email & Password.'
+    );
   };
+
+  const waitForAuthSignedOut = (): Promise<void> =>
+    new Promise((resolve) => {
+      if (!auth.currentUser) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubscribe();
+        resolve();
+      };
+      const timer = setTimeout(done, 1500);
+      const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+        if (!currentUser) {
+          done();
+        }
+      });
+    });
+
+  // Complete any pending Google/Microsoft redirect flow cleanly on mount
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const result = await getRedirectResult(auth);
+        if (!active || !result?.user) return;
+        setIsLoading(true);
+        const providerId = result.providerId || result.user.providerData?.[0]?.providerId || '';
+        setActiveAction(providerId.includes('microsoft') ? 'microsoft' : 'google');
+        onRegistrationFlowChange?.(false);
+        await ensureUserProfileDocument(result.user, {
+          email: result.user.email,
+          displayName: result.user.displayName,
+          photoURL: result.user.photoURL,
+        });
+        onSuccess();
+      } catch (err: any) {
+        if (!active) return;
+        const providerId = String(err?.customData?.providerId || '');
+        const providerType: 'google' | 'microsoft' = providerId.includes('microsoft') ? 'microsoft' : 'google';
+        setView('login');
+        await handleSocialAuthError(err, providerType);
+      } finally {
+        if (active) {
+          setIsLoading(false);
+          setActiveAction(null);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,13 +319,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
       setError('Please enter both your email address and password.');
       return;
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setError('You are offline. Please connect to the internet to sign in.');
+      return;
+    }
 
     setIsLoading(true);
     setActiveAction('email');
+    onRegistrationFlowChange?.(false);
+
     try {
       const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-      await ensureUserProfileDocument(cred.user.uid, {
-        email: cred.user.email,
+      await ensureUserProfileDocument(cred.user, {
+        email: cred.user.email || cleanEmail,
         displayName: cred.user.displayName,
         photoURL: cred.user.photoURL,
       });
@@ -188,20 +341,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
       if (code === 'auth/operation-not-allowed') {
         setDisabledProviderLabel('Email/Password');
         setError(
-          'Email/Password sign-in is not enabled in Firebase Console yet. You can continue with Google below or enable it in Firebase Authentication.'
+          'Email/Password sign-in is not enabled in Firebase Console yet. Continue with Google below or enable Email/Password in Firebase Authentication.'
         );
       } else if (
         code === 'auth/user-not-found' ||
         code === 'auth/wrong-password' ||
         code === 'auth/invalid-credential'
       ) {
-        setError('Invalid email address or password. Please check your credentials and try again.');
+        setError('Invalid email address or password. Double-check your credentials or reset your password.');
       } else if (code === 'auth/invalid-email') {
         setError('Please enter a valid email address.');
       } else if (code === 'auth/too-many-requests') {
         setError('Too many login attempts. Please wait a moment and try again.');
+      } else if (code === 'auth/network-request-failed') {
+        setError('Network error while signing in. Please check your internet connection.');
       } else {
-        setError('Unable to sign in right now. Please try again or use Google sign-in.');
+        setError('Unable to sign in right now. Please try again or use Google / Microsoft sign-in.');
       }
     } finally {
       setIsLoading(false);
@@ -217,11 +372,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
     const cleanEmail = email.trim();
     const cleanMobile = mobileNumber.trim();
 
-    if (!cleanName) {
-      setError('Please enter your full name.');
+    if (!cleanName || cleanName.length < 2) {
+      setError('Please enter your full name (at least 2 characters).');
       return;
     }
-    if (!cleanEmail) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError('Please enter a valid email address.');
       return;
     }
@@ -237,20 +392,60 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
       setError('Passwords do not match. Please re-enter your confirmation password.');
       return;
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setError('You are offline. Please connect to the internet to create your account.');
+      return;
+    }
 
     setIsLoading(true);
     setActiveAction('email');
+    // Hold App.tsx on AuthPage while we create the account, save Firestore profile, then return to Login
+    onRegistrationFlowChange?.(true);
+
     try {
       const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
       await updateProfile(cred.user, { displayName: cleanName });
-      await ensureUserProfileDocument(cred.user.uid, {
-        email: cred.user.email,
+
+      const profileSaved = await ensureUserProfileDocument(cred.user, {
+        email: cleanEmail,
         displayName: cleanName,
         mobileNumber: cleanMobile,
         photoURL: cred.user.photoURL,
       });
-      onSuccess();
+
+      // Best-effort notification log (never blocks registration)
+      fetch(resolveApiUrl('/api/notify-registration'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          displayName: cleanName,
+          uid: cred.user.uid,
+        }),
+      }).catch(() => {});
+
+      // Switch UI to Login first, then sign out and wait for Auth listener to settle before releasing hold
+      setFullName('');
+      setMobileNumber('');
+      setEmail(cleanEmail);
+      setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setShowConfirmPassword(false);
+      setView('login');
+      setSuccessMessage(
+        profileSaved
+          ? `Account created for ${cleanEmail}! Enter your email and password below to open your account.`
+          : `Account created for ${cleanEmail}! Enter your email and password below to sign in.`
+      );
+
+      await signOut(auth);
+      await waitForAuthSignedOut();
+      onRegistrationFlowChange?.(false);
+      setTimeout(() => loginPasswordInputRef.current?.focus(), 220);
     } catch (err: any) {
+      await signOut(auth).catch(() => {});
+      onRegistrationFlowChange?.(false);
       const code = err?.code || '';
       if (code === 'auth/operation-not-allowed') {
         setDisabledProviderLabel('Email/Password');
@@ -258,11 +453,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
           'Email/Password registration is not enabled in Firebase Console yet. Continue with Google below or enable Email/Password in Firebase Authentication.'
         );
       } else if (code === 'auth/email-already-in-use') {
-        setError('An account with this email already exists. Try logging in instead.');
+        setExistingAccountEmailHint(cleanEmail);
+        setError(`An account with ${cleanEmail} already exists. Use your existing password on the Login page to open it.`);
       } else if (code === 'auth/weak-password') {
         setError('Please choose a stronger password (at least 6 characters).');
       } else if (code === 'auth/invalid-email') {
         setError('Please enter a valid email address.');
+      } else if (code === 'auth/network-request-failed') {
+        setError('Network error while creating your account. Check your connection and try again.');
       } else {
         setError('Could not create your account right now. Please try again or use Google sign-in.');
       }
@@ -307,12 +505,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
 
   const handleSocialSignIn = async (providerType: 'google' | 'microsoft') => {
     clearFeedback();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setError('You are offline. Please connect to the internet to continue.');
+      return;
+    }
+
     setIsLoading(true);
     setActiveAction(providerType);
+    onRegistrationFlowChange?.(false);
+
+    const provider = providerType === 'google' ? googleProvider : microsoftProvider;
+    const isNativeCapacitor =
+      typeof window !== 'undefined' &&
+      Boolean((window as any).Capacitor?.isNativePlatform?.());
+    const isAndroidWebView =
+      isNativeCapacitor &&
+      typeof navigator !== 'undefined' &&
+      /Android/i.test(navigator.userAgent);
+
     try {
-      const provider = providerType === 'google' ? googleProvider : microsoftProvider;
       const cred = await signInWithPopup(auth, provider);
-      await ensureUserProfileDocument(cred.user.uid, {
+      await ensureUserProfileDocument(cred.user, {
         email: cred.user.email,
         displayName: cred.user.displayName,
         photoURL: cred.user.photoURL,
@@ -320,31 +533,62 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
       onSuccess();
     } catch (err: any) {
       const code = err?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError('Sign-in popup was closed before completing.');
-      } else if (code === 'auth/popup-blocked') {
-        setError('Popup was blocked by your browser. Please allow popups for this site and try again.');
-      } else if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
-        setDisabledProviderLabel(providerType === 'microsoft' ? 'Microsoft' : 'Google');
-        setError(
-          providerType === 'microsoft'
-            ? 'Microsoft sign-in is not enabled in this Firebase project yet. Use Continue with Google, or enable Microsoft in Firebase Console.'
-            : 'Google sign-in is currently unavailable. Please try again.'
-        );
-      } else if (code === 'auth/account-exists-with-different-credential') {
-        setError('An account already exists with this email using a different sign-in method.');
+      const canTryRedirect =
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment') &&
+        !(isAndroidWebView && providerType === 'google');
+
+      if (canTryRedirect) {
+        try {
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr: any) {
+          await handleSocialAuthError(redirectErr, providerType);
+        }
       } else {
-        setError(
-          providerType === 'microsoft'
-            ? 'Microsoft sign-in failed. Please try Continue with Google or enable Microsoft in Firebase Console.'
-            : 'Google sign-in failed. Please try again.'
-        );
+        await handleSocialAuthError(err, providerType);
       }
     } finally {
       setIsLoading(false);
       setActiveAction(null);
     }
   };
+
+  const renderSocialButtons = () => (
+    <div className="space-y-2.5">
+      <button
+        type="button"
+        onClick={() => handleSocialSignIn('google')}
+        disabled={isLoading}
+        className="w-full h-12 rounded-full bg-white hover:bg-[#F2F7F0] border-[1.5px] border-[#D7E1D6] text-[#17281D] font-semibold text-[15px] flex items-center justify-center gap-3 transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer whitespace-nowrap shadow-[0_1px_2px_rgba(20,55,29,0.04)]"
+      >
+        {isLoading && activeAction === 'google' ? (
+          <Loader2 className="w-5 h-5 animate-spin text-[#1B4324]" />
+        ) : (
+          <>
+            <GoogleIcon />
+            <span>Continue with Google</span>
+          </>
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => handleSocialSignIn('microsoft')}
+        disabled={isLoading}
+        className="w-full h-12 rounded-full bg-white hover:bg-[#F2F7F0] border-[1.5px] border-[#D7E1D6] text-[#17281D] font-semibold text-[15px] flex items-center justify-center gap-3 transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer whitespace-nowrap shadow-[0_1px_2px_rgba(20,55,29,0.04)]"
+      >
+        {isLoading && activeAction === 'microsoft' ? (
+          <Loader2 className="w-5 h-5 animate-spin text-[#1B4324]" />
+        ) : (
+          <>
+            <MicrosoftIcon />
+            <span>Continue with Microsoft</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
 
   const renderFeedbackBanner = () => (
     <AnimatePresence>
@@ -368,16 +612,38 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
             )}
             <span className="leading-relaxed">{successMessage || error}</span>
           </div>
-          {disabledProviderLabel && (
+
+          {existingAccountEmailHint && view === 'register' && (
             <div className="flex flex-wrap items-center gap-2 pl-6">
               <button
                 type="button"
-                onClick={() => handleSocialSignIn('google')}
-                disabled={isLoading}
-                className="px-3 py-1.5 bg-[#1B4324] text-white rounded-full text-[11px] font-semibold hover:bg-[#14331B] transition-colors whitespace-nowrap"
+                onClick={() => {
+                  setEmail(existingAccountEmailHint);
+                  navigateTo('login', { keepEmail: true });
+                  setSuccessMessage(
+                    `Enter your existing password for ${existingAccountEmailHint} to open your account.`
+                  );
+                  setTimeout(() => loginPasswordInputRef.current?.focus(), 220);
+                }}
+                className="px-3.5 py-1.5 bg-[#1B4324] text-white rounded-full text-[11px] font-semibold hover:bg-[#14331B] transition-colors whitespace-nowrap cursor-pointer"
               >
-                Continue with Google
+                Open Login with this email
               </button>
+            </div>
+          )}
+
+          {disabledProviderLabel && (
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              {disabledProviderLabel !== 'Google' && (
+                <button
+                  type="button"
+                  onClick={() => handleSocialSignIn('google')}
+                  disabled={isLoading}
+                  className="px-3 py-1.5 bg-[#1B4324] text-white rounded-full text-[11px] font-semibold hover:bg-[#14331B] transition-colors whitespace-nowrap"
+                >
+                  Continue with Google
+                </button>
+              )}
               <a
                 href={FIREBASE_AUTH_PROVIDERS_URL}
                 target="_blank"
@@ -389,6 +655,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
               </a>
             </div>
           )}
+
+          {unauthorizedDomainHost && (
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              <a
+                href={FIREBASE_AUTH_SETTINGS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-red-200 text-red-800 rounded-full text-[11px] font-semibold hover:bg-red-100/60 transition-colors whitespace-nowrap"
+              >
+                Authorize &quot;{unauthorizedDomainHost}&quot;
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          )}
         </motion.div>
       )}
     </AnimatePresence>
@@ -396,19 +676,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
 
   const renderWelcomeHero = () => (
     <div className="relative flex flex-col justify-between min-h-[100dvh] w-full bg-gradient-to-b from-[#F9FBF7] via-[#F4F8F0] to-[#E6F1DD] overflow-hidden pt-safe pl-safe pr-safe">
-      {/* Top-left botanical leaves matching the mobile app mockup */}
       <CornerBotanicalLeaves
         side="left"
         className="absolute -top-2 -left-4 w-32 min-[390px]:w-36 sm:w-44 opacity-95 z-10"
       />
 
-      {/* Soft sunlight ambient halo */}
       <div
         className="pointer-events-none absolute top-0 right-0 w-64 h-64 rounded-full bg-[#DCEFD0]/55 blur-3xl"
         aria-hidden="true"
       />
 
-      {/* Brand Hero Copy */}
       <div className="relative z-20 flex flex-col items-center text-center px-5 min-[390px]:px-6 pt-10 min-[390px]:pt-14 pb-4">
         <AgroBotLogoMark size="lg" />
 
@@ -420,7 +697,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
           Your AI Farming Assistant
         </p>
 
-        {/* Botanical leaf divider */}
         <div className="mt-4 min-[390px]:mt-5 flex items-center justify-center gap-3 w-full max-w-[210px] min-[390px]:max-w-[230px]" aria-hidden="true">
           <div className="h-[1.5px] flex-1 bg-gradient-to-r from-transparent to-[#88B86A]" />
           <Leaf className="w-4 h-4 text-[#4B8A38] fill-[#4B8A38]/85 shrink-0" />
@@ -432,7 +708,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
         </p>
       </div>
 
-      {/* Sunlit Farmland Illustration + Anchored CTA */}
       <div className="relative w-full mt-auto">
         <SunlitFarmlandIllustration className="w-full min-h-[220px] min-[390px]:min-h-[265px] sm:min-h-[300px]" />
 
@@ -455,13 +730,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
 
   const renderFormStage = (currentView: Exclude<AuthView, 'welcome'>) => (
     <div className="relative flex flex-col justify-between min-h-[100dvh] w-full bg-[#F8FAF6] overflow-hidden pt-safe pl-safe pr-safe">
-      {/* Top-right botanical leaf cluster matching screens 2 & 3 */}
       <CornerBotanicalLeaves
         side="right"
         className="absolute -top-2 -right-3 w-32 min-[390px]:w-36 sm:w-44 opacity-95 z-10"
       />
 
-      {/* Mobile app top bar with working back button */}
       <div className="relative z-20 flex items-center justify-between px-3 min-[390px]:px-4 pt-2.5 min-[390px]:pt-4">
         <button
           type="button"
@@ -479,7 +752,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
         </button>
       </div>
 
-      {/* Main Form Card Content */}
       <div className="relative z-20 flex-1 flex flex-col justify-center px-4 min-[390px]:px-6 sm:px-8 py-2 min-[390px]:py-3">
         <div className="w-full max-w-[380px] mx-auto">
           <AnimatePresence mode="wait">
@@ -498,7 +770,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
                     Welcome Back
                   </h2>
                   <p className="mt-1.5 text-[15px] text-[#354B3B]">
-                    Login to your AgroBot account
+                    Sign in with your email and password to open your account
                   </p>
                 </div>
 
@@ -521,6 +793,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
                   <div className={INPUT_WRAPPER}>
                     <Lock className="w-[18px] h-[18px] text-[#324938] absolute left-4 pointer-events-none" />
                     <input
+                      ref={loginPasswordInputRef}
                       type={showPassword ? 'text' : 'password'}
                       required
                       autoComplete="current-password"
@@ -543,7 +816,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
                   <div className="flex justify-end px-1">
                     <button
                       type="button"
-                      onClick={() => navigateTo('forgot')}
+                      onClick={() => navigateTo('forgot', { keepEmail: true })}
                       className="text-xs font-semibold text-[#1B4324] hover:underline py-1 cursor-pointer"
                     >
                       Forgot Password?
@@ -568,53 +841,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
                   </button>
                 </form>
 
-                {/* OR Divider */}
                 <div className="relative flex items-center py-1">
                   <div className="flex-1 border-t border-[#DCE4DA]" />
                   <span className="px-3 text-xs font-medium text-[#5B6C60]">OR</span>
                   <div className="flex-1 border-t border-[#DCE4DA]" />
                 </div>
 
-                {/* Social Sign-In Buttons */}
-                <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => handleSocialSignIn('google')}
-                    disabled={isLoading}
-                    className="w-full h-12 rounded-full bg-white hover:bg-[#F2F7F0] border-[1.5px] border-[#D7E1D6] text-[#17281D] font-semibold text-[15px] flex items-center justify-center gap-3 transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer whitespace-nowrap shadow-[0_1px_2px_rgba(20,55,29,0.04)]"
-                  >
-                    {isLoading && activeAction === 'google' ? (
-                      <Loader2 className="w-5 h-5 animate-spin text-[#1B4324]" />
-                    ) : (
-                      <>
-                        <GoogleIcon />
-                        <span>Continue with Google</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSocialSignIn('microsoft')}
-                    disabled={isLoading}
-                    className="w-full h-12 rounded-full bg-white hover:bg-[#F2F7F0] border-[1.5px] border-[#D7E1D6] text-[#17281D] font-semibold text-[15px] flex items-center justify-center gap-3 transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer whitespace-nowrap shadow-[0_1px_2px_rgba(20,55,29,0.04)]"
-                  >
-                    {isLoading && activeAction === 'microsoft' ? (
-                      <Loader2 className="w-5 h-5 animate-spin text-[#1B4324]" />
-                    ) : (
-                      <>
-                        <MicrosoftIcon />
-                        <span>Continue with Microsoft</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                {renderSocialButtons()}
 
                 <p className="text-center text-sm text-[#354B3B] pt-1">
                   Don&apos;t have an account?{' '}
                   <button
                     type="button"
-                    onClick={() => navigateTo('register')}
+                    onClick={() => navigateTo('register', { keepEmail: true })}
                     className="font-bold text-[#1B4324] hover:underline cursor-pointer"
                   >
                     Register
@@ -637,8 +876,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
                   <h2 className="mt-4 text-[29px] font-bold tracking-tight text-[#142F1C] leading-tight">
                     Create Account
                   </h2>
-                  <p className="mt-1 text-[15px] text-[#354B3B]">
-                    Join AgroBot and grow smarter
+                  <p className="mt-1 text-[14px] text-[#354B3B]">
+                    Register your AgroBot farm account, then sign in to open it
                   </p>
                 </div>
 
@@ -678,60 +917,89 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
                       autoComplete="tel"
                       value={mobileNumber}
                       onChange={(e) => setMobileNumber(e.target.value)}
-                      placeholder="Mobile Number"
+                      placeholder="Mobile Number (Optional)"
                       aria-label="Mobile Number"
                       className={INPUT_FIELD}
                     />
                   </div>
 
-                  <div className={INPUT_WRAPPER}>
-                    <Lock className="w-[18px] h-[18px] text-[#324938] absolute left-4 pointer-events-none" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Password"
-                      aria-label="Password"
-                      className={`${INPUT_FIELD} pr-12`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-1.5 w-10 h-10 rounded-full flex items-center justify-center text-[#5A6D60] hover:text-[#1B4324] transition-colors cursor-pointer"
-                    >
-                      {showPassword ? <Eye className="w-[18px] h-[18px]" /> : <EyeOff className="w-[18px] h-[18px]" />}
-                    </button>
+                  <div className="space-y-1.5">
+                    <div className={INPUT_WRAPPER}>
+                      <Lock className="w-[18px] h-[18px] text-[#324938] absolute left-4 pointer-events-none" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Create Password (min 6 chars)"
+                        aria-label="Password"
+                        className={`${INPUT_FIELD} pr-12`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-1.5 w-10 h-10 rounded-full flex items-center justify-center text-[#5A6D60] hover:text-[#1B4324] transition-colors cursor-pointer"
+                      >
+                        {showPassword ? <Eye className="w-[18px] h-[18px]" /> : <EyeOff className="w-[18px] h-[18px]" />}
+                      </button>
+                    </div>
+
+                    {password.length > 0 && (
+                      <div className="px-2 space-y-1">
+                        <div className="grid grid-cols-4 gap-1">
+                          {[1, 2, 3, 4].map((step) => (
+                            <div
+                              key={step}
+                              className={`h-1 rounded-full transition-colors ${
+                                passwordStrength.score >= step ? passwordStrength.color : 'bg-[#DCE4DA]'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <p className="text-[11px] font-medium text-[#475E4E]">{passwordStrength.label}</p>
+                      </div>
+                    )}
                   </div>
 
-                  <div className={INPUT_WRAPPER}>
-                    <Lock className="w-[18px] h-[18px] text-[#324938] absolute left-4 pointer-events-none" />
-                    <input
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Confirm Password"
-                      aria-label="Confirm Password"
-                      className={`${INPUT_FIELD} pr-12`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword((prev) => !prev)}
-                      aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                      className="absolute right-1.5 w-10 h-10 rounded-full flex items-center justify-center text-[#5A6D60] hover:text-[#1B4324] transition-colors cursor-pointer"
-                    >
-                      {showConfirmPassword ? (
-                        <Eye className="w-[18px] h-[18px]" />
-                      ) : (
-                        <EyeOff className="w-[18px] h-[18px]" />
-                      )}
-                    </button>
+                  <div className="space-y-1">
+                    <div className={INPUT_WRAPPER}>
+                      <ShieldCheck className="w-[18px] h-[18px] text-[#324938] absolute left-4 pointer-events-none" />
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Confirm Password"
+                        aria-label="Confirm Password"
+                        className={`${INPUT_FIELD} pr-12`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
+                        aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                        className="absolute right-1.5 w-10 h-10 rounded-full flex items-center justify-center text-[#5A6D60] hover:text-[#1B4324] transition-colors cursor-pointer"
+                      >
+                        {showConfirmPassword ? (
+                          <Eye className="w-[18px] h-[18px]" />
+                        ) : (
+                          <EyeOff className="w-[18px] h-[18px]" />
+                        )}
+                      </button>
+                    </div>
+                    {confirmPassword.length > 0 && (
+                      <p
+                        className={`px-2 text-[11px] font-medium ${
+                          password === confirmPassword ? 'text-emerald-700' : 'text-red-600'
+                        }`}
+                      >
+                        {password === confirmPassword ? 'Passwords match' : 'Passwords do not match yet'}
+                      </p>
+                    )}
                   </div>
 
                   {renderFeedbackBanner()}
@@ -745,41 +1013,26 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
                       <Loader2 className="w-5 h-5 animate-spin" />
                     ) : (
                       <>
-                        <span>Register</span>
+                        <span>Create Account</span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
                 </form>
 
-                {/* OR Divider */}
                 <div className="relative flex items-center py-0.5">
                   <div className="flex-1 border-t border-[#DCE4DA]" />
                   <span className="px-3 text-xs font-medium text-[#5B6C60]">OR</span>
                   <div className="flex-1 border-t border-[#DCE4DA]" />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleSocialSignIn('google')}
-                  disabled={isLoading}
-                  className="w-full h-12 rounded-full bg-white hover:bg-[#F2F7F0] border-[1.5px] border-[#D7E1D6] text-[#17281D] font-semibold text-[15px] flex items-center justify-center gap-3 transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer whitespace-nowrap shadow-[0_1px_2px_rgba(20,55,29,0.04)]"
-                >
-                  {isLoading && activeAction === 'google' ? (
-                    <Loader2 className="w-5 h-5 animate-spin text-[#1B4324]" />
-                  ) : (
-                    <>
-                      <GoogleIcon />
-                      <span>Continue with Google</span>
-                    </>
-                  )}
-                </button>
+                {renderSocialButtons()}
 
                 <p className="text-center text-sm text-[#354B3B] pt-0.5">
                   Already have an account?{' '}
                   <button
                     type="button"
-                    onClick={() => navigateTo('login')}
+                    onClick={() => navigateTo('login', { keepEmail: true })}
                     className="font-bold text-[#1B4324] hover:underline cursor-pointer"
                   >
                     Login
@@ -844,7 +1097,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
                   Remembered your password?{' '}
                   <button
                     type="button"
-                    onClick={() => navigateTo('login')}
+                    onClick={() => navigateTo('login', { keepEmail: true })}
                     className="font-bold text-[#1B4324] hover:underline cursor-pointer"
                   >
                     Back to Login
@@ -856,7 +1109,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onSuccess }) => {
         </div>
       </div>
 
-      {/* Layered Rolling Green Hills + Sprout Footer */}
       <RollingHillsFooter className="relative z-10 mt-1 shrink-0 pb-safe" />
     </div>
   );

@@ -69,20 +69,20 @@ export default function ExpertConsultationModal({
     try {
       await addDoc(collection(db, 'consultations'), {
         userId: auth.currentUser.uid,
-        userEmail: auth.currentUser.email,
-        userName: auth.currentUser.displayName || "Anonymous Farmer",
-        subject: `${formData.cropType} Diagnostic Request`,
-        details: formData.summary,
-        sessionHistory: sessionHistory || "No history provided",
-        attachedImages: attachedImages,
+        userEmail: auth.currentUser.email ? auth.currentUser.email.slice(0, 320) : null,
+        userName: (auth.currentUser.displayName || "Anonymous Farmer").slice(0, 200),
+        subject: `${formData.cropType} Diagnostic Request`.slice(0, 300),
+        details: formData.summary.trim().slice(0, 10000),
+        sessionHistory: (sessionHistory || "No history provided").slice(0, 100000),
+        attachedImages: Array.isArray(attachedImages) ? attachedImages.slice(0, 20) : [],
         diagnosticSummary: diagnosticSummary || null,
-        cropType: formData.cropType,
-        location: formData.location,
-        priority: formData.priority,
+        cropType: formData.cropType.trim().slice(0, 200),
+        location: formData.location.trim().slice(0, 500),
+        priority: formData.priority === 'Urgent' ? 'Urgent' : 'Standard',
         status: 'pending',
         createdAt: serverTimestamp()
       });
-      
+
       setIsSubmitted(true);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'consultations');

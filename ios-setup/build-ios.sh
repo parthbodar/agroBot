@@ -9,7 +9,7 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 npm install --legacy-peer-deps
-npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/geolocation@7
+npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/geolocation@7 @capacitor/camera@7
 npm run build
 
 if [ ! -d "ios" ]; then
@@ -24,6 +24,8 @@ node -e '
     NSLocationWhenInUseUsageDescription: "AgroBot uses your live farm location to tailor crop, soil, and pest recommendations to your area.",
     NSLocationAlwaysAndWhenInUseUsageDescription: "AgroBot uses your location when you enable live GPS tracking across your fields.",
     NSCameraUsageDescription: "AgroBot uses your camera to capture crop and leaf photos for disease and pest diagnostics.",
+    NSPhotoLibraryUsageDescription: "AgroBot accesses your photo library so you can upload crop and leaf images for diagnosis.",
+    NSPhotoLibraryAddUsageDescription: "AgroBot saves captured diagnostic crop photos when requested.",
     NSMicrophoneUsageDescription: "AgroBot uses your microphone for voice crop queries."
   };
   let inject = "";

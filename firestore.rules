@@ -60,8 +60,10 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'mobileNumber', 'photoURL', 'lastLogin',
+          'uid', 'email', 'displayName', 'mobileNumber', 'photoURL', 'lastLogin',
           'location', 'locationPermission', 'liveLocation',
           'typicalCrops', 'farmingPractices',
           'weatherPatterns', 'soilType', 'waterSources', 'nearbyFlora',
@@ -119,7 +121,9 @@ service cloud.firestore {
         allow update: if isValidId(sessionId)
           && isOwner(userId)
           && isValidSession(incoming(), userId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt', 'timestamp']);
+          && (!('userId' in existing()) || existing().userId == userId)
+          && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt', 'timestamp', 'userId']);
         allow delete: if isValidId(sessionId) && (isOwner(userId) || isAdmin());
 
         function isValidSession(data, uid) {
@@ -136,7 +140,8 @@ service cloud.firestore {
             && isOwner(userId)
             && isValidMessage(incoming())
             && incoming().keys().hasAll(['role', 'text', 'timestamp'])
-            && incoming().keys().hasOnly(['role', 'text', 'timestamp', 'images', 'visualSummary', 'generatedImage']);
+            && incoming().keys().hasOnly(['role', 'text', 'timestamp', 'images', 'visualSummary', 'generatedImage'])
+            && incoming().timestamp == request.time;
 
           function isValidMessage(data) {
             return (data.role in ['user', 'model'])

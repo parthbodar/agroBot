@@ -71,11 +71,15 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isRegisteringFlow, setIsRegisteringFlow] = useState(false);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
+      if (!currentUser) {
+        setIsRegisteringFlow(false);
+      }
       setLoading(false);
     });
     return () => unsubscribe();
@@ -101,6 +105,8 @@ export default function App() {
       </div>
     );
   }
+
+  const showChatWorkspace = Boolean(user) && !isRegisteringFlow;
 
   return (
     <ErrorBoundary>
@@ -136,8 +142,12 @@ export default function App() {
         )}
         <div className="flex-1 min-h-0 w-full overflow-hidden">
           <AnimatePresence mode="wait">
-            {!user ? (
-              <AuthPage key="auth" onSuccess={() => {}} />
+            {!showChatWorkspace ? (
+              <AuthPage
+                key="auth"
+                onSuccess={() => setIsRegisteringFlow(false)}
+                onRegistrationFlowChange={setIsRegisteringFlow}
+              />
             ) : (
               <ChatInterface key="chat" />
             )}
