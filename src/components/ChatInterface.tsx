@@ -80,6 +80,7 @@ import {
   pickNativeGalleryPhotos,
   buildFirestoreImageThumbnails,
 } from '../services/imageService';
+import { startAdMobBanner } from '../services/admobService';
 import { jsPDF } from 'jspdf';
 import { nanoid } from 'nanoid';
 import { 
@@ -317,7 +318,31 @@ export default function ChatInterface() {
   const [chatError, setChatError] = useState<string | null>(null);
   const [loadingMessageIndex, setLoadingMessageIndex] = useState(0);
   const [isListening, setIsListening] = useState(false);
+  const [admobBannerHeight, setAdmobBannerHeight] = useState(0);
   const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (!user?.uid) {
+      setAdmobBannerHeight(0);
+      return;
+    }
+    let active = true;
+    let stopBanner: (() => Promise<void>) | null = null;
+    startAdMobBanner((heightPx) => {
+      if (active) setAdmobBannerHeight(heightPx);
+    }).then((session) => {
+      if (!active) {
+        session.stop().catch(() => {});
+      } else {
+        stopBanner = session.stop;
+      }
+    });
+    return () => {
+      active = false;
+      setAdmobBannerHeight(0);
+      stopBanner?.().catch(() => {});
+    };
+  }, [user?.uid]);
 
   useEffect(() => {
     // Initialize SpeechRecognition if available
@@ -2546,6 +2571,18 @@ export default function ChatInterface() {
             </div>
           </div>
         </div>
+        {admobBannerHeight > 0 && (
+          <div
+            aria-hidden="true"
+            className={`shrink-0 bg-[#F6F7F4] ${
+              admobBannerHeight >= 80
+                ? 'h-24'
+                : admobBannerHeight >= 56
+                  ? 'h-[60px]'
+                  : 'h-[52px]'
+            }`}
+          />
+        )}
       </main>
 
       <SoilAnalysisModal 
