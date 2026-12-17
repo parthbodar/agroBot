@@ -57,6 +57,20 @@ export interface UserProfile {
 const DEFAULT_NATIVE_API_BASE =
   'https://ais-pre-qv2pckyj636cn5iic2kml3-787783873468.asia-southeast1.run.app';
 
+const PLACEHOLDER_HOST_PATTERNS = [
+  'your-agrobot',
+  'your-deployed',
+  'your-app.',
+  'your-backend',
+  'example.com',
+  'example.org',
+];
+
+function isPlaceholderHostOrUrl(value: string): boolean {
+  const lower = value.toLowerCase();
+  return PLACEHOLDER_HOST_PATTERNS.some((pattern) => lower.includes(pattern));
+}
+
 function normalizeApiBase(raw: string): string {
   const cleaned = raw
     .trim()
@@ -68,7 +82,12 @@ function normalizeApiBase(raw: string): string {
   if (!cleaned) return '';
 
   // Reject env-var names / placeholders accidentally pasted into GitHub Secrets
-  if (/^vite_/i.test(cleaned) || /^[A-Z][A-Z0-9_]+$/.test(cleaned) || /\s/.test(cleaned)) {
+  if (
+    /^vite_/i.test(cleaned) ||
+    /^[A-Z][A-Z0-9_]+$/.test(cleaned) ||
+    /\s/.test(cleaned) ||
+    isPlaceholderHostOrUrl(cleaned)
+  ) {
     return '';
   }
 
@@ -77,7 +96,7 @@ function normalizeApiBase(raw: string): string {
     const parsed = new URL(candidate);
     const host = parsed.hostname.toLowerCase();
     const isLocalHost = host === 'localhost' || host === '127.0.0.1';
-    if (!host || (!isLocalHost && !host.includes('.'))) {
+    if (!host || (!isLocalHost && !host.includes('.')) || isPlaceholderHostOrUrl(host)) {
       return '';
     }
     return parsed.origin;
@@ -106,6 +125,9 @@ export function resolveApiUrl(path: string): string {
 function describeEndpointHint(fullUrl: string, isNetworkFailure = false): string {
   const rawConfigured = (import.meta.env.VITE_API_BASE_URL || '').trim();
   if (rawConfigured && !normalizeApiBase(rawConfigured)) {
+    if (isPlaceholderHostOrUrl(rawConfigured)) {
+      return `GitHub Secret VITE_API_BASE_URL is set to the example placeholder ("${rawConfigured.slice(0, 60)}"). Deploy AgroBot to a real public URL (via AI Studio Deploy/Publish or Render.com), verify /api/health returns {"status":"ok"}, update VITE_API_BASE_URL in GitHub Secrets with YOUR real URL, and rebuild the APK.`;
+    }
     return `GitHub Secret VITE_API_BASE_URL was set to an invalid value ("${rawConfigured.slice(0, 60)}"). Replace VITE_API_BASE_URL in GitHub Secrets with your published AgroBot server https:// URL and rebuild the APK.`;
   }
 

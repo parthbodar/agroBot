@@ -26,6 +26,7 @@ const INCLUDED_ROOT_FILES = [
   "firebase-blueprint.json",
   "firestore.rules",
   "metadata.json",
+  "render.yaml",
   ".env.example",
   ".gitignore",
 ];

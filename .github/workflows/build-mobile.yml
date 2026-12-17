@@ -44,8 +44,17 @@ jobs:
               console.log("::warning::VITE_API_BASE_URL secret is empty. Set it to your public deployed AgroBot https:// URL before releasing.");
               process.exit(0);
             }
-            if (/^vite_/i.test(raw) || /^[A-Z0-9_]+$/.test(raw) || !raw.includes(".")) {
-              console.error("::error::Invalid VITE_API_BASE_URL secret (" + raw + "). It must be a full public https:// URL (e.g. https://your-agrobot-app.run.app), not a variable name like VITE_GOOGLE_MAPS_API_KEY.");
+            const lower = raw.toLowerCase();
+            if (
+              /^vite_/i.test(raw) ||
+              /^[A-Z0-9_]+$/.test(raw) ||
+              !raw.includes(".") ||
+              lower.includes("your-agrobot") ||
+              lower.includes("your-deployed") ||
+              lower.includes("your-app.") ||
+              lower.includes("example.com")
+            ) {
+              console.error("::error::Invalid or placeholder VITE_API_BASE_URL secret (" + raw + "). Deploy AgroBot first (e.g. Render or Cloud Run) and set VITE_API_BASE_URL to YOUR real live https:// URL.");
               process.exit(1);
             }
             console.log("VITE_API_BASE_URL format looks valid.");
