@@ -55,7 +55,7 @@ export interface UserProfile {
 }
 
 const DEFAULT_NATIVE_API_BASE =
-  'https://ais-pre-qv2pckyj636cn5iic2kml3-787783873468.asia-southeast1.run.app';
+  'https://agrobot-server-jan4.onrender.com';
 
 const PLACEHOLDER_HOST_PATTERNS = [
   'your-agrobot',
@@ -71,6 +71,21 @@ function isPlaceholderHostOrUrl(value: string): boolean {
   return PLACEHOLDER_HOST_PATTERNS.some((pattern) => lower.includes(pattern));
 }
 
+function isPrivatePreviewHost(value: string): boolean {
+  const lower = value.toLowerCase();
+  return lower.includes('ais-dev-') || lower.includes('ais-pre-');
+}
+
+function isCapacitorNativeRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as any;
+  return (
+    Boolean(win?.Capacitor?.isNativePlatform?.()) ||
+    window.location.protocol === 'capacitor:' ||
+    window.location.protocol === 'ionic:'
+  );
+}
+
 function normalizeApiBase(raw: string): string {
   const cleaned = raw
     .trim()
@@ -81,12 +96,13 @@ function normalizeApiBase(raw: string): string {
     .replace(/\/+$/, '');
   if (!cleaned) return '';
 
-  // Reject env-var names / placeholders accidentally pasted into GitHub Secrets
+  // Reject env-var names / placeholders / private preview URLs accidentally pasted into GitHub Secrets
   if (
     /^vite_/i.test(cleaned) ||
     /^[A-Z][A-Z0-9_]+$/.test(cleaned) ||
     /\s/.test(cleaned) ||
-    isPlaceholderHostOrUrl(cleaned)
+    isPlaceholderHostOrUrl(cleaned) ||
+    isPrivatePreviewHost(cleaned)
   ) {
     return '';
   }
@@ -96,7 +112,14 @@ function normalizeApiBase(raw: string): string {
     const parsed = new URL(candidate);
     const host = parsed.hostname.toLowerCase();
     const isLocalHost = host === 'localhost' || host === '127.0.0.1';
-    if (!host || (!isLocalHost && !host.includes('.')) || isPlaceholderHostOrUrl(host)) {
+    if (
+      !host ||
+      (!isLocalHost && !host.includes('.')) ||
+      isPlaceholderHostOrUrl(host) ||
+      isPrivatePreviewHost(host) ||
+      host.includes('github.com') ||
+      host.includes('github.io')
+    ) {
       return '';
     }
     return parsed.origin;
@@ -110,64 +133,103 @@ export function resolveApiUrl(path: string): string {
   if (configuredBase) {
     return `${configuredBase}${path}`;
   }
-  const win = typeof window !== 'undefined' ? (window as any) : null;
-  const isCapacitorNative =
-    Boolean(win?.Capacitor?.isNativePlatform?.()) ||
-    (typeof window !== 'undefined' &&
-      (window.location.protocol === 'capacitor:' || window.location.protocol === 'ionic:'));
-
-  if (isCapacitorNative) {
+  if (isCapacitorNativeRuntime()) {
     return `${DEFAULT_NATIVE_API_BASE}${path}`;
   }
   return path;
 }
 
-function describeEndpointHint(fullUrl: string, isNetworkFailure = false): string {
-  const rawConfigured = (import.meta.env.VITE_API_BASE_URL || '').trim();
-  if (rawConfigured && !normalizeApiBase(rawConfigured)) {
-    if (isPlaceholderHostOrUrl(rawConfigured)) {
-      return `GitHub Secret VITE_API_BASE_URL is set to the example placeholder ("${rawConfigured.slice(0, 60)}"). Deploy AgroBot to a real public URL (via AI Studio Deploy/Publish or Render.com), verify /api/health returns {"status":"ok"}, update VITE_API_BASE_URL in GitHub Secrets with YOUR real URL, and rebuild the APK.`;
-    }
-    return `GitHub Secret VITE_API_BASE_URL was set to an invalid value ("${rawConfigured.slice(0, 60)}"). Replace VITE_API_BASE_URL in GitHub Secrets with your published AgroBot server https:// URL and rebuild the APK.`;
-  }
+let warmupPromise: Promise<void> | null = null;
 
+/**
+ * Gently wakes up the live backend server when the native app opens so
+ * Render free-tier cold starts finish before the user sends their first message.
+ */
+export function warmupBackendServer(): void {
+  if (typeof window === 'undefined' || !isCapacitorNativeRuntime()) return;
+  if (warmupPromise) return;
+
+  const healthUrl = resolveApiUrl('/api/health');
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 55000);
+
+  warmupPromise = fetch(healthUrl, {
+    method: 'GET',
+    mode: 'cors',
+    cache: 'no-store',
+    signal: controller.signal,
+  })
+    .then(() => undefined)
+    .catch(() => undefined)
+    .finally(() => {
+      window.clearTimeout(timer);
+    });
+}
+
+function describeEndpointHint(fullUrl: string, isNetworkFailure = false): string {
   try {
     const parsed = new URL(
       fullUrl,
       typeof window !== 'undefined' ? window.location.origin : 'https://data-science-4f781.web.app'
     );
     const host = parsed.host;
-    if (host.startsWith('ais-dev-') || host.startsWith('ais-pre-')) {
-      return `The URL (${host}) is a private AI Studio preview that requires Google login. Publish/Deploy AgroBot to a public Cloud Run or Render URL and set that URL as VITE_API_BASE_URL in GitHub Secrets, then rebuild the APK.`;
-    }
-    if (host.includes('github.com') || host.includes('github.io')) {
-      return `The URL (${host}) is a static GitHub page, not the Node.js AgroBot server. Deploy AgroBot to Cloud Run, Render, or Railway and set that public URL as VITE_API_BASE_URL.`;
-    }
-    if (host === 'localhost' || host.startsWith('localhost:') || host === 'data-science-4f781.web.app') {
-      return `VITE_API_BASE_URL was missing or invalid when the APK was built. Add your public deployed backend URL as VITE_API_BASE_URL in GitHub Secrets and rebuild the APK.`;
-    }
     if (isNetworkFailure) {
+      if (parsed.hostname.endsWith('.onrender.com')) {
+        return `The AgroBot AI server is still waking up or unreachable right now. Check your phone internet connection and tap Send again in 10 seconds.`;
+      }
       return `Could not reach ${parsed.origin}. Check your phone internet connection and verify ${parsed.origin}/api/health opens cleanly in an incognito browser.`;
     }
-    return `Server (${host}) returned a non-JSON page instead of the AgroBot API. Verify ${parsed.origin}/api/health returns {"status":"ok"} in an incognito browser, then rebuild the APK.`;
+    if (host.startsWith('ais-dev-') || host.startsWith('ais-pre-')) {
+      return `The URL (${host}) is a private preview server. Please try again in a moment or update your app.`;
+    }
+    return `Server (${host}) returned an unexpected response instead of the AgroBot API. Please wait a few seconds and try again.`;
   } catch {
-    return 'Check that VITE_API_BASE_URL in GitHub Secrets is a valid public https:// URL (without quotes) and rebuild the APK.';
+    return 'Unable to reach the AgroBot AI server. Check your internet connection and try again.';
+  }
+}
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const fullUrl = resolveApiUrl(url);
-  let response: Response;
+  const requestInit: RequestInit = {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  };
 
-  try {
-    response = await fetch(fullUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-  } catch {
+  let response: Response;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      response = await fetchWithTimeout(fullUrl, requestInit, attempt === 0 ? 60000 : 45000);
+      lastError = null;
+      break;
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        continue;
+      }
+    }
+  }
+
+  if (lastError !== null || !response!) {
     throw new Error(
       `Cannot connect to AgroBot AI server. ${describeEndpointHint(fullUrl, true)}`
     );

@@ -9,6 +9,7 @@ import { AuthPage } from './components/AuthPage';
 import { AgroBotLogoMark } from './components/AuthArtwork';
 import { OfflineIndicator } from './components/MobileApkModal';
 import { auth, onAuthStateChanged, User } from './services/firebase';
+import { warmupBackendServer } from './services/geminiService';
 import { Loader2, AlertCircle, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -86,6 +87,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    warmupBackendServer();
     const handleQuotaExceeded = () => setGmpQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
     return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);

@@ -34,36 +34,51 @@ jobs:
       - name: Install Capacitor 7 Android, Geolocation, Camera & AdMob
         run: npm install --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/geolocation@7 @capacitor/camera@7 @capacitor-community/admob@7
 
-      - name: Validate VITE_API_BASE_URL secret
+      - name: Resolve & validate VITE_API_BASE_URL
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
         run: |
           node -e '
-            const raw = (process.env.VITE_API_BASE_URL || "").trim();
-            if (!raw) {
-              console.log("::warning::VITE_API_BASE_URL secret is empty. Set it to your public deployed AgroBot https:// URL before releasing.");
-              process.exit(0);
-            }
+            const fs = require("fs");
+            const fallback = "https://agrobot-server-jan4.onrender.com";
+            const raw = (process.env.VITE_API_BASE_URL || "").trim().replace(/^[\x27"`]+|[\x27"`]+$/g, "").replace(/\/api(\/health)?\/?$/i, "").replace(/\/+$/, "");
             const lower = raw.toLowerCase();
-            if (
+            const isBad =
+              !raw ||
               /^vite_/i.test(raw) ||
               /^[A-Z0-9_]+$/.test(raw) ||
               !raw.includes(".") ||
               lower.includes("your-agrobot") ||
               lower.includes("your-deployed") ||
               lower.includes("your-app.") ||
-              lower.includes("example.com")
-            ) {
-              console.error("::error::Invalid or placeholder VITE_API_BASE_URL secret (" + raw + "). Deploy AgroBot first (e.g. Render or Cloud Run) and set VITE_API_BASE_URL to YOUR real live https:// URL.");
-              process.exit(1);
+              lower.includes("your-backend") ||
+              lower.includes("example.com") ||
+              lower.includes("example.org") ||
+              lower.includes("ais-dev-") ||
+              lower.includes("ais-pre-") ||
+              lower.includes("github.com") ||
+              lower.includes("github.io");
+            let resolved = fallback;
+            if (!isBad) {
+              try {
+                const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+                resolved = new URL(candidate).origin;
+              } catch {
+                resolved = fallback;
+              }
+            } else if (raw) {
+              console.log(`::warning::Ignoring invalid/placeholder VITE_API_BASE_URL secret (${raw}); using live Render backend ${fallback}.`);
+            } else {
+              console.log(`Using default live Render backend: ${fallback}`);
             }
-            console.log("VITE_API_BASE_URL format looks valid.");
+            console.log(`Resolved VITE_API_BASE_URL=${resolved}`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `RESOLVED_API_BASE_URL=${resolved}\n`);
           '
 
       - name: Build web bundle
         run: npm run build
         env:
-          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_API_BASE_URL: ${{ env.RESOLVED_API_BASE_URL }}
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
           VITE_ADMOB_BANNER_ANDROID_ID: ${{ secrets.VITE_ADMOB_BANNER_ANDROID_ID }}
           VITE_ADMOB_BANNER_IOS_ID: ${{ secrets.VITE_ADMOB_BANNER_IOS_ID }}
@@ -175,10 +190,47 @@ jobs:
       - name: Install Capacitor 7 iOS, Geolocation, Camera & AdMob
         run: npm install --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/geolocation@7 @capacitor/camera@7 @capacitor-community/admob@7
 
+      - name: Resolve & validate VITE_API_BASE_URL
+        env:
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const fallback = "https://agrobot-server-jan4.onrender.com";
+            const raw = (process.env.VITE_API_BASE_URL || "").trim().replace(/^[\x27"`]+|[\x27"`]+$/g, "").replace(/\/api(\/health)?\/?$/i, "").replace(/\/+$/, "");
+            const lower = raw.toLowerCase();
+            const isBad =
+              !raw ||
+              /^vite_/i.test(raw) ||
+              /^[A-Z0-9_]+$/.test(raw) ||
+              !raw.includes(".") ||
+              lower.includes("your-agrobot") ||
+              lower.includes("your-deployed") ||
+              lower.includes("your-app.") ||
+              lower.includes("your-backend") ||
+              lower.includes("example.com") ||
+              lower.includes("example.org") ||
+              lower.includes("ais-dev-") ||
+              lower.includes("ais-pre-") ||
+              lower.includes("github.com") ||
+              lower.includes("github.io");
+            let resolved = fallback;
+            if (!isBad) {
+              try {
+                const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+                resolved = new URL(candidate).origin;
+              } catch {
+                resolved = fallback;
+              }
+            }
+            console.log(`Resolved VITE_API_BASE_URL=${resolved}`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `RESOLVED_API_BASE_URL=${resolved}\n`);
+          '
+
       - name: Build web bundle
         run: npm run build
         env:
-          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_API_BASE_URL: ${{ env.RESOLVED_API_BASE_URL }}
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
           VITE_ADMOB_BANNER_ANDROID_ID: ${{ secrets.VITE_ADMOB_BANNER_ANDROID_ID }}
           VITE_ADMOB_BANNER_IOS_ID: ${{ secrets.VITE_ADMOB_BANNER_IOS_ID }}
