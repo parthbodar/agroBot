@@ -12,6 +12,7 @@ export interface VisualSummary {
 }
 
 export interface ChatMessage {
+  id?: string;
   role: "user" | "model";
   text: string;
   images?: {

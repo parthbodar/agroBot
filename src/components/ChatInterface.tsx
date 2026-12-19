@@ -117,17 +117,21 @@ const AGRO_KEYWORDS = [
 ];
 
 function linkAgriculturalTerms(text: string): string {
-  let linkedText = text;
-  AGRO_KEYWORDS.forEach(keyword => {
-    // Regex to match the keyword as a whole word, case-insensitive, but not inside an existing markdown link
-    // We try to avoid matching if it's already inside [ ... ]( ... )
-    // A simplified approach: only link if it's not preceded by '[' or followed by ']'
-    const regex = new RegExp(`(?<!\\[)\\b(${keyword})\\b(?!\\])`, 'gi');
-    linkedText = linkedText.replace(regex, (match) => {
-      return `[${match}](https://www.google.com/search?q=${encodeURIComponent(match + " agriculture")})`;
-    });
-  });
-  return linkedText;
+  if (!text) return '';
+  // Split out existing markdown links and code blocks so we never rely on regex lookbehind
+  // (older Android System WebViews can throw SyntaxError on lookbehind assertions).
+  const protectedPattern = /(```[\s\S]*?```|`[^`]*`|\[[^\]]*\]\([^)]*\))/g;
+  const segments = text.split(protectedPattern);
+  const keywordPattern = new RegExp(`\\b(${AGRO_KEYWORDS.join('|')})\\b`, 'gi');
+
+  return segments
+    .map((segment, idx) => {
+      if (idx % 2 === 1) return segment; // already a link or code block
+      return segment.replace(keywordPattern, (match) => {
+        return `[${match}](https://www.google.com/search?q=${encodeURIComponent(match + ' agriculture')})`;
+      });
+    })
+    .join('');
 }
 
 const parseVisualSummary = (text: string): { cleanText: string, visualSummary?: VisualSummary } => {
@@ -162,6 +166,16 @@ const renderMessageContent = (text: string) => {
 };
 
 const DiagnosticInfographic = ({ summary, onEscalate }: { summary: VisualSummary, onEscalate?: () => void }) => {
+  const safeSeverity = typeof summary?.severity === 'string' ? summary.severity : 'medium';
+  const safeTitle = typeof summary?.title === 'string' && summary.title.trim() ? summary.title : 'Crop Diagnostic Summary';
+  const safeNextCheck = typeof summary?.nextCheck === 'string' && summary.nextCheck.trim() ? summary.nextCheck : '7 days';
+  const safeFindings = Array.isArray(summary?.findings)
+    ? summary.findings.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+  const safeActions = Array.isArray(summary?.actions)
+    ? summary.actions.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+
   const getSeverityStyles = (severity: string) => {
     switch (severity.toLowerCase()) {
       case 'critical': return { color: 'text-red-700', bg: 'bg-red-50/80', border: 'border-red-200', icon: <AlertTriangle className="w-4 h-4" /> };
@@ -171,13 +185,10 @@ const DiagnosticInfographic = ({ summary, onEscalate }: { summary: VisualSummary
     }
   };
 
-  const styles = getSeverityStyles(summary.severity);
+  const styles = getSeverityStyles(safeSeverity);
 
   return (
-    <motion.div 
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
+    <div
       className={`mt-5 p-5 md:p-6 rounded-xl border ${styles.border} ${styles.bg}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3 mb-5 pb-4 border-b border-black/8">
@@ -186,12 +197,12 @@ const DiagnosticInfographic = ({ summary, onEscalate }: { summary: VisualSummary
             {styles.icon}
             <span>Diagnostic Summary</span>
             <span aria-hidden="true">·</span>
-            <span className="capitalize">{summary.severity} severity</span>
+            <span className="capitalize">{safeSeverity} severity</span>
           </div>
-          <h3 className="font-serif text-xl md:text-2xl font-semibold text-[#102419] leading-snug">{summary.title}</h3>
+          <h3 className="font-serif text-xl md:text-2xl font-semibold text-[#102419] leading-snug">{safeTitle}</h3>
         </div>
         <div className="text-xs text-[#4B5B51] font-medium tabular-nums">
-          Next check: <span className="font-semibold text-[#102419]">{summary.nextCheck}</span>
+          Next check: <span className="font-semibold text-[#102419]">{safeNextCheck}</span>
         </div>
       </div>
 
@@ -199,7 +210,7 @@ const DiagnosticInfographic = ({ summary, onEscalate }: { summary: VisualSummary
         <div className="space-y-2.5">
           <h4 className="text-xs font-semibold text-[#3C4E43]">Key Observations</h4>
           <ul className="space-y-2">
-            {summary.findings.slice(0, 3).map((finding: string, i: number) => (
+            {safeFindings.slice(0, 3).map((finding: string, i: number) => (
               <li key={i} className="flex gap-2.5 text-sm text-[#1F2E25] leading-relaxed items-start">
                 <div className="shrink-0 text-emerald-700 mt-1">
                   {getMarkerIcon(finding)}
@@ -213,7 +224,7 @@ const DiagnosticInfographic = ({ summary, onEscalate }: { summary: VisualSummary
         <div className="space-y-2.5">
           <h4 className="text-xs font-semibold text-[#3C4E43]">Priority Actions</h4>
           <ol className="space-y-2.5">
-            {summary.actions.slice(0, 3).map((action: string, i: number) => (
+            {safeActions.slice(0, 3).map((action: string, i: number) => (
               <li key={i} className="flex gap-2.5 items-start text-sm text-[#14261C] leading-relaxed">
                 <span className="shrink-0 w-5 h-5 rounded-full bg-[#1F3A2B] text-white flex items-center justify-center text-xs font-semibold tabular-nums mt-0.5">
                   {i + 1}
@@ -237,7 +248,7 @@ const DiagnosticInfographic = ({ summary, onEscalate }: { summary: VisualSummary
           </button>
         </div>
       )}
-    </motion.div>
+    </div>
   );
 };
 
@@ -320,6 +331,12 @@ export default function ChatInterface() {
   const [isListening, setIsListening] = useState(false);
   const [admobBannerHeight, setAdmobBannerHeight] = useState(0);
   const recognitionRef = useRef<any>(null);
+  const currentSessionIdRef = useRef<string | null>(null);
+  const pendingMessagesRef = useRef<Record<string, ChatMessage[]>>({});
+
+  useEffect(() => {
+    currentSessionIdRef.current = currentSessionId;
+  }, [currentSessionId]);
 
   useEffect(() => {
     if (!user?.uid) {
@@ -609,12 +626,44 @@ export default function ChatInterface() {
         setIsLiveTracking(false);
         setSessions([]);
         setCurrentSessionId(null);
+        currentSessionIdRef.current = null;
+        pendingMessagesRef.current = {};
       }
     });
     return () => unsubscribe();
   }, []);
 
-  // Sync sessions from Firestore
+  // Helper: combine Firestore-confirmed messages with any local messages not yet echoed back by Firestore
+  const mergeConfirmedAndPendingMessages = (
+    sessionId: string,
+    firestoreMsgs: ChatMessage[]
+  ): ChatMessage[] => {
+    const pending = pendingMessagesRef.current[sessionId] || [];
+    if (pending.length === 0) return firestoreMsgs;
+
+    // Count how many times each (role, text) already exists in Firestore so duplicate prompts like "hi", "hi" stay accurate
+    const remainingFirestoreCounts = new Map<string, number>();
+    for (const msg of firestoreMsgs) {
+      const key = `${msg.role}::${(msg.text || '').trim()}`;
+      remainingFirestoreCounts.set(key, (remainingFirestoreCounts.get(key) || 0) + 1);
+    }
+
+    const stillPending: ChatMessage[] = [];
+    for (const p of pending) {
+      const key = `${p.role}::${(p.text || '').trim()}`;
+      const count = remainingFirestoreCounts.get(key) || 0;
+      if (count > 0) {
+        remainingFirestoreCounts.set(key, count - 1);
+      } else {
+        stillPending.push(p);
+      }
+    }
+
+    pendingMessagesRef.current[sessionId] = stillPending;
+    return stillPending.length > 0 ? [...firestoreMsgs, ...stillPending] : firestoreMsgs;
+  };
+
+  // Sync sessions from Firestore without ever wiping in-memory messages or overriding active session selection
   useEffect(() => {
     if (!user) return;
 
@@ -625,23 +674,55 @@ export default function ChatInterface() {
     );
 
     const unsubscribe = onSnapshot(sessionsQuery, (snapshot) => {
-      const sessionData: ChatSession[] = snapshot.docs.map(doc => ({
-        id: doc.id,
-        messages: [],
-        ...doc.data()
-      })) as ChatSession[];
-      
-      setSessions(sessionData);
-      
-      if (sessionData.length > 0 && !currentSessionId) {
-        setCurrentSessionId(sessionData[0].id);
+      const remoteDocs = snapshot.docs.map(docSnap => {
+        const data = docSnap.data() || {};
+        return {
+          id: docSnap.id,
+          title: typeof data.title === 'string' && data.title.trim() ? data.title : 'AgroBot Chat',
+          timestamp: typeof data.timestamp === 'number' ? data.timestamp : Date.now(),
+        };
+      });
+
+      setSessions(prev => {
+        const prevMap = new Map<string, ChatSession>();
+        for (const s of prev) prevMap.set(s.id, s);
+
+        const merged: ChatSession[] = remoteDocs.map(docMeta => {
+          const existing = prevMap.get(docMeta.id);
+          return {
+            id: docMeta.id,
+            title: docMeta.title,
+            timestamp: docMeta.timestamp,
+            messages: existing?.messages || [],
+          };
+        });
+
+        // Keep any purely local session that has pending messages (e.g., created while offline/slow)
+        const remoteIds = new Set(remoteDocs.map(d => d.id));
+        for (const s of prev) {
+          if (
+            !remoteIds.has(s.id) &&
+            (s.id === currentSessionIdRef.current || (pendingMessagesRef.current[s.id]?.length || 0) > 0)
+          ) {
+            merged.unshift(s);
+          }
+        }
+
+        return merged;
+      });
+
+      if (remoteDocs.length > 0 && !currentSessionIdRef.current) {
+        currentSessionIdRef.current = remoteDocs[0].id;
+        setCurrentSessionId(remoteDocs[0].id);
       }
-    }, (err) => handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/sessions`));
+    }, (err) => {
+      logNonFatalFirestoreIssue(err, OperationType.LIST, `users/${user.uid}/sessions`);
+    });
 
     return () => unsubscribe();
   }, [user]);
 
-  // Load messages for current session
+  // Load messages for current session and keep pending local messages visible until Firestore confirms them
   useEffect(() => {
     if (!user || !currentSessionId) return;
 
@@ -652,20 +733,40 @@ export default function ChatInterface() {
     );
 
     const unsubscribe = onSnapshot(messagesQuery, (snapshot) => {
-      const messageData = snapshot.docs.map(doc => {
-        const data = doc.data();
+      const firestoreMessages: ChatMessage[] = snapshot.docs.map(docSnap => {
+        const data = docSnap.data();
+        const tsMillis =
+          data.timestamp?.toMillis?.() ??
+          (typeof data.timestamp === 'number' ? data.timestamp : Date.now());
         return {
           ...data,
-          timestamp: data.timestamp?.toMillis?.() || (typeof data.timestamp === 'number' ? data.timestamp : Date.now())
-        } as unknown as ChatMessage;
+          id: docSnap.id,
+          role: data.role === 'model' ? 'model' : 'user',
+          text: typeof data.text === 'string' ? data.text : '',
+          timestamp: tsMillis,
+        } as ChatMessage;
       });
-      setSessions(prev => prev.map(s => {
-        if (s.id === currentSessionId) {
-          return { ...s, messages: messageData };
+
+      const mergedMessages = mergeConfirmedAndPendingMessages(currentSessionId, firestoreMessages);
+
+      setSessions(prev => {
+        const exists = prev.some(s => s.id === currentSessionId);
+        if (!exists) {
+          return [
+            {
+              id: currentSessionId,
+              title: 'AgroBot Chat',
+              timestamp: Date.now(),
+              messages: mergedMessages,
+            },
+            ...prev,
+          ];
         }
-        return s;
-      }));
-    }, (err) => handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/sessions/${currentSessionId}/messages`));
+        return prev.map(s => (s.id === currentSessionId ? { ...s, messages: mergedMessages } : s));
+      });
+    }, (err) => {
+      logNonFatalFirestoreIssue(err, OperationType.LIST, `users/${user.uid}/sessions/${currentSessionId}/messages`);
+    });
 
     return () => unsubscribe();
   }, [user, currentSessionId]);
@@ -687,8 +788,10 @@ export default function ChatInterface() {
       return;
     }
     const newSessionId = nanoid();
+    currentSessionIdRef.current = newSessionId;
+    setCurrentSessionId(newSessionId);
     const sessionRef = doc(db, `users/${user.uid}/sessions`, newSessionId);
-    
+
     try {
       await setDoc(sessionRef, {
         title: "New Growth Cycle",
@@ -696,9 +799,8 @@ export default function ChatInterface() {
         createdAt: serverTimestamp(),
         userId: user.uid
       });
-      setCurrentSessionId(newSessionId);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/sessions/${newSessionId}`);
+      logNonFatalFirestoreIssue(err, OperationType.CREATE, `users/${user.uid}/sessions/${newSessionId}`);
     }
   };
 
@@ -710,11 +812,14 @@ export default function ChatInterface() {
     // For now, delete the session doc. Firebase rules will prevent orphans from being read easily.
     try {
       await deleteDoc(doc(db, `users/${user.uid}/sessions`, id));
+      delete pendingMessagesRef.current[id];
       if (currentSessionId === id) {
         const remaining = sessions.filter(s => s.id !== id);
         if (remaining.length > 0) {
+          currentSessionIdRef.current = remaining[0].id;
           setCurrentSessionId(remaining[0].id);
         } else {
+          currentSessionIdRef.current = null;
           setCurrentSessionId(null);
         }
       }
@@ -961,6 +1066,9 @@ export default function ChatInterface() {
     titleFallback: string,
     newMessages: ChatMessage[]
   ) => {
+    const existingPending = pendingMessagesRef.current[targetSessionId] || [];
+    pendingMessagesRef.current[targetSessionId] = [...existingPending, ...newMessages];
+
     setSessions(prev => {
       const exists = prev.some(s => s.id === targetSessionId);
       if (!exists) {
@@ -990,6 +1098,8 @@ export default function ChatInterface() {
     const safeTitle = (initialTitle || 'New Growth Cycle').slice(0, 200);
     if (!candidateSessionId) {
       const newSessionId = nanoid();
+      currentSessionIdRef.current = newSessionId;
+      setCurrentSessionId(newSessionId);
       const sessionDocRef = doc(db, `users/${uid}/sessions`, newSessionId);
       try {
         await setDoc(sessionDocRef, {
@@ -998,15 +1108,14 @@ export default function ChatInterface() {
           createdAt: serverTimestamp(),
           userId: uid,
         });
-        setCurrentSessionId(newSessionId);
         return { sessionId: newSessionId, firestoreReady: true };
       } catch (err) {
         logNonFatalFirestoreIssue(err, OperationType.CREATE, `users/${uid}/sessions/${newSessionId}`);
-        setCurrentSessionId(newSessionId);
         return { sessionId: newSessionId, firestoreReady: false };
       }
     }
 
+    currentSessionIdRef.current = candidateSessionId;
     const existingDocRef = doc(db, `users/${uid}/sessions`, candidateSessionId);
     try {
       const snap = await getDoc(existingDocRef);
@@ -1025,120 +1134,159 @@ export default function ChatInterface() {
     }
   };
 
-  const handleSendManual = async (manualText: string, imagesData?: ProcessedCropImage[]) => {
+  const dispatchChatTurn = async (
+    rawText: string,
+    imagesData?: ProcessedCropImage[]
+  ) => {
     const activeUser = auth.currentUser || user;
-    if (isLoading || !activeUser) {
+    if (!activeUser || isLoading) {
       if (!activeUser) handleSignIn();
       return;
     }
 
     const activeUid = activeUser.uid;
-    const titleSnippet = manualText.slice(0, 30) + (manualText.length > 30 ? '...' : '');
-    const { sessionId, firestoreReady } = await ensureSessionDocument(
-      activeUid,
-      titleSnippet || 'New Growth Cycle',
-      currentSessionId
-    );
+    const messageText =
+      rawText.trim() ||
+      (imagesData && imagesData.length > 0
+        ? 'Please identify the crop condition in these images.'
+        : '');
+    if (!messageText && (!imagesData || imagesData.length === 0)) return;
 
-    setIsLoading(true);
-    setChatError(null);
-    setSelectedImages([]);
-    setInput('');
+    const titleSnippet =
+      (messageText.slice(0, 30) + (messageText.length > 30 ? '...' : '')) ||
+      'New Growth Cycle';
 
-    const currentMessages = sessions.find(s => s.id === sessionId)?.messages || [];
+    // Capture session id & existing history BEFORE mutating state
+    const existingSessionId = currentSessionIdRef.current || currentSessionId;
+    const targetSessionId = existingSessionId || nanoid();
+    const priorMessages = [
+      ...(sessions.find(s => s.id === targetSessionId)?.messages || []),
+    ];
+
+    if (!existingSessionId) {
+      currentSessionIdRef.current = targetSessionId;
+      setCurrentSessionId(targetSessionId);
+    }
+
     const safeThumbnails = buildFirestoreImageThumbnails(imagesData);
-    const localImagePreviews = imagesData?.map(img => ({
-      preview: img.firestorePreview || img.preview,
-      mimeType: img.mimeType || 'image/jpeg',
-    }));
+    const localImagePreviews =
+      imagesData && imagesData.length > 0
+        ? imagesData.map(img => ({
+            preview: img.firestorePreview || img.preview,
+            mimeType: img.mimeType || 'image/jpeg',
+          }))
+        : undefined;
 
-    const sessionRef = `users/${activeUid}/sessions/${sessionId}`;
-    const messagesRef = collection(db, `${sessionRef}/messages`);
-    let savedUserMsgToFirestore = false;
+    const userMsg: ChatMessage = {
+      id: `local-user-${nanoid(8)}`,
+      role: 'user',
+      text: messageText,
+      images: localImagePreviews,
+      timestamp: Date.now(),
+    };
 
-    if (firestoreReady && auth.currentUser?.uid === activeUid) {
-      try {
-        await addDoc(messagesRef, {
-          role: 'user',
-          text: manualText,
-          images: safeThumbnails,
-          timestamp: serverTimestamp(),
-        });
-        savedUserMsgToFirestore = true;
-      } catch (fsErr) {
-        logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
+    // Show user message immediately so the chat never feels stuck or blank
+    setInput('');
+    setSelectedImages([]);
+    setChatError(null);
+    setIsLoading(true);
+    appendOptimisticSessionMessages(targetSessionId, titleSnippet, [userMsg]);
+
+    // Ensure session document & persist user message without blocking the AI request on slow Firestore writes
+    const sessionPromise = ensureSessionDocument(activeUid, titleSnippet, targetSessionId).then(
+      async ({ sessionId, firestoreReady }) => {
+        if (firestoreReady && auth.currentUser?.uid === activeUid) {
+          const sessionRef = `users/${activeUid}/sessions/${sessionId}`;
+          try {
+            await addDoc(collection(db, `${sessionRef}/messages`), {
+              role: 'user',
+              text: messageText,
+              images: safeThumbnails,
+              timestamp: serverTimestamp(),
+            });
+          } catch (fsErr) {
+            logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
+          }
+        }
+        return { sessionId, firestoreReady };
       }
-    }
-
-    if (!savedUserMsgToFirestore) {
-      appendOptimisticSessionMessages(sessionId, titleSnippet || 'New Growth Cycle', [
-        {
-          role: 'user',
-          text: manualText,
-          images: localImagePreviews,
-          timestamp: Date.now(),
-        },
-      ]);
-    }
+    );
 
     try {
       const response = await sendMessage(
-        [...currentMessages],
-        manualText,
-        imagesData ? imagesData.map(img => ({ data: img.data, mimeType: img.mimeType || 'image/jpeg' })) : undefined,
+        priorMessages,
+        messageText,
+        imagesData && imagesData.length > 0
+          ? imagesData.map(img => ({
+              data: img.data,
+              mimeType: img.mimeType || 'image/jpeg',
+            }))
+          : undefined,
         userProfile
       );
 
       const { cleanText, visualSummary } = parseVisualSummary(response);
+      const safeCleanText =
+        (cleanText && cleanText.trim()) ||
+        (response && response.trim()) ||
+        "I received your message, but couldn't format a reply. Please try again.";
 
-      let savedModelMsgToFirestore = false;
-      if (firestoreReady && auth.currentUser?.uid === activeUid) {
-        try {
-          await addDoc(messagesRef, {
-            role: 'model',
-            text: cleanText,
-            visualSummary: visualSummary || null,
-            timestamp: serverTimestamp(),
-          });
-          savedModelMsgToFirestore = true;
-        } catch (fsErr) {
-          logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
-        }
+      const modelMsg: ChatMessage = {
+        id: `local-model-${nanoid(8)}`,
+        role: 'model',
+        text: safeCleanText,
+        visualSummary,
+        timestamp: Date.now(),
+      };
 
-        if (currentMessages.length === 0) {
+      // ALWAYS display the AI reply in React state immediately upon receiving it
+      appendOptimisticSessionMessages(targetSessionId, titleSnippet, [modelMsg]);
+
+      // Persist to Firestore in the background — failures never hide the visible response
+      sessionPromise
+        .then(async ({ sessionId, firestoreReady }) => {
+          if (!firestoreReady || auth.currentUser?.uid !== activeUid) return;
+          const sessionRef = `users/${activeUid}/sessions/${sessionId}`;
           try {
-            await setDoc(
-              doc(db, sessionRef),
-              {
-                title: titleSnippet || 'New Growth Cycle',
-                timestamp: Date.now(),
-                userId: activeUid,
-                updatedAt: serverTimestamp(),
-              },
-              { merge: true }
-            );
+            await addDoc(collection(db, `${sessionRef}/messages`), {
+              role: 'model',
+              text: safeCleanText,
+              visualSummary: visualSummary || null,
+              timestamp: serverTimestamp(),
+            });
           } catch (fsErr) {
-            logNonFatalFirestoreIssue(fsErr, OperationType.UPDATE, sessionRef);
+            logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
           }
-        }
-      }
-
-      if (!savedModelMsgToFirestore) {
-        appendOptimisticSessionMessages(sessionId, titleSnippet || 'New Growth Cycle', [
-          {
-            role: 'model',
-            text: cleanText,
-            visualSummary,
-            timestamp: Date.now(),
-          },
-        ]);
-      }
+          if (priorMessages.length === 0) {
+            try {
+              await setDoc(
+                doc(db, sessionRef),
+                {
+                  title: titleSnippet,
+                  timestamp: Date.now(),
+                  userId: activeUid,
+                  updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+              );
+            } catch (fsErr) {
+              logNonFatalFirestoreIssue(fsErr, OperationType.UPDATE, sessionRef);
+            }
+          }
+        })
+        .catch(() => {});
     } catch (error: any) {
       console.error('Failed to get response:', error);
-      setChatError(error?.message || 'Unable to get a response from AgroBot right now. Please try again.');
+      setChatError(
+        error?.message || 'Unable to get a response from AgroBot right now. Please try again.'
+      );
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSendManual = async (manualText: string, imagesData?: ProcessedCropImage[]) => {
+    await dispatchChatTurn(manualText, imagesData);
   };
 
   sendManualRef.current = handleSendManual;
@@ -1470,125 +1618,10 @@ export default function ChatInterface() {
   };
 
   const handleSend = async () => {
-    const activeUser = auth.currentUser || user;
-    if ((!input.trim() && selectedImages.length === 0) || isLoading || isProcessingImages || !activeUser) {
-      if (!activeUser) handleSignIn();
+    if ((!input.trim() && selectedImages.length === 0) || isLoading || isProcessingImages) {
       return;
     }
-
-    const activeUid = activeUser.uid;
-    const userMessage = input.trim() || (selectedImages.length > 0 ? "Please identify the crop condition in these images." : "");
-    const imagesToUpload = selectedImages;
-    const titleSnippet = userMessage.slice(0, 30) + (userMessage.length > 30 ? '...' : '');
-
-    setInput('');
-    setSelectedImages([]);
-    setChatError(null);
-    setIsLoading(true);
-
-    const { sessionId, firestoreReady } = await ensureSessionDocument(
-      activeUid,
-      titleSnippet || 'New Growth Cycle',
-      currentSessionId
-    );
-
-    const sessionObj = sessions.find(s => s.id === sessionId);
-    const currentMessages = sessionObj?.messages || [];
-    const safeThumbnails = buildFirestoreImageThumbnails(imagesToUpload);
-    const localImagePreviews = imagesToUpload.map(img => ({
-      preview: img.firestorePreview || img.preview,
-      mimeType: img.mimeType || 'image/jpeg',
-    }));
-
-    const sessionRef = `users/${activeUid}/sessions/${sessionId}`;
-    const messagesRef = collection(db, `${sessionRef}/messages`);
-    let savedUserMsgToFirestore = false;
-
-    if (firestoreReady && auth.currentUser?.uid === activeUid) {
-      try {
-        await addDoc(messagesRef, {
-          role: 'user',
-          text: userMessage,
-          images: safeThumbnails,
-          timestamp: serverTimestamp(),
-        });
-        savedUserMsgToFirestore = true;
-      } catch (fsErr) {
-        logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
-      }
-    }
-
-    if (!savedUserMsgToFirestore) {
-      appendOptimisticSessionMessages(sessionId, titleSnippet || 'New Growth Cycle', [
-        {
-          role: 'user',
-          text: userMessage,
-          images: imagesToUpload.length > 0 ? localImagePreviews : undefined,
-          timestamp: Date.now(),
-        },
-      ]);
-    }
-
-    try {
-      const response = await sendMessage(
-        [...currentMessages],
-        userMessage,
-        imagesToUpload.length > 0
-          ? imagesToUpload.map(img => ({ data: img.data, mimeType: img.mimeType || 'image/jpeg' }))
-          : undefined,
-        userProfile
-      );
-
-      const { cleanText, visualSummary } = parseVisualSummary(response);
-
-      let savedModelMsgToFirestore = false;
-      if (firestoreReady && auth.currentUser?.uid === activeUid) {
-        try {
-          await addDoc(messagesRef, {
-            role: 'model',
-            text: cleanText,
-            visualSummary: visualSummary || null,
-            timestamp: serverTimestamp(),
-          });
-          savedModelMsgToFirestore = true;
-        } catch (fsErr) {
-          logNonFatalFirestoreIssue(fsErr, OperationType.CREATE, `${sessionRef}/messages`);
-        }
-
-        if (currentMessages.length === 0) {
-          try {
-            await setDoc(
-              doc(db, sessionRef),
-              {
-                title: titleSnippet || 'New Growth Cycle',
-                timestamp: Date.now(),
-                userId: activeUid,
-                updatedAt: serverTimestamp(),
-              },
-              { merge: true }
-            );
-          } catch (fsErr) {
-            logNonFatalFirestoreIssue(fsErr, OperationType.UPDATE, sessionRef);
-          }
-        }
-      }
-
-      if (!savedModelMsgToFirestore) {
-        appendOptimisticSessionMessages(sessionId, titleSnippet || 'New Growth Cycle', [
-          {
-            role: 'model',
-            text: cleanText,
-            visualSummary,
-            timestamp: Date.now(),
-          },
-        ]);
-      }
-    } catch (error: any) {
-      console.error('Failed to get response:', error);
-      setChatError(error?.message || 'Unable to get a response from AgroBot right now. Please try again.');
-    } finally {
-      setIsLoading(false);
-    }
+    await dispatchChatTurn(input, selectedImages);
   };
 
   return (
@@ -2118,57 +2151,51 @@ export default function ChatInterface() {
               </div>
             ) : (
               <div className="space-y-6 pb-4">
-                <AnimatePresence initial={false}>
-                  {messages.map((msg, index) => {
-                    const isUser = msg.role === 'user';
-                    const timeLabel = msg.timestamp
-                      ? new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                      : '';
+                {messages.map((msg, index) => {
+                  const isUser = msg.role === 'user';
+                  const msgKey = msg.id || `${msg.role}-${msg.timestamp}-${index}`;
+                  const timeLabel = msg.timestamp
+                    ? new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : '';
 
-                    if (isUser) {
-                      return (
-                        <motion.div
-                          key={index}
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.18 }}
-                          className="flex flex-col items-end gap-1.5"
-                        >
-                          <div className="flex items-center gap-2 text-xs text-[#526058] px-1 tabular-nums">
-                            <span className="font-semibold text-[#2A3B31]">You</span>
-                            {timeLabel && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>{timeLabel}</span>
-                              </>
-                            )}
-                          </div>
-                          <div className="max-w-[85%] md:max-w-[78%] bg-[#1F3A2B] text-white px-5 py-3.5 rounded-2xl rounded-br-sm shadow-xs">
-                            <p className="text-[15px] leading-relaxed whitespace-pre-wrap break-words">{msg.text}</p>
-                            {msg.images && msg.images.length > 0 && (
-                              <div className="mt-3 flex flex-wrap gap-2">
-                                {msg.images.map((img, i) => (
-                                  <div key={i} className="rounded-lg overflow-hidden border border-white/20 max-w-[220px]">
-                                    <img src={img.preview} alt={`Uploaded crop photo ${i + 1}`} className="w-full h-auto block" referrerPolicy="no-referrer" />
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </motion.div>
-                      );
-                    }
-
-                    const sev = getSeverityInfo(msg.text);
-
+                  if (isUser) {
                     return (
-                      <motion.div
-                        key={index}
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.18 }}
-                        className="flex flex-col items-start gap-1.5"
+                      <div
+                        key={msgKey}
+                        className="flex flex-col items-end gap-1.5"
                       >
+                        <div className="flex items-center gap-2 text-xs text-[#526058] px-1 tabular-nums">
+                          <span className="font-semibold text-[#2A3B31]">You</span>
+                          {timeLabel && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{timeLabel}</span>
+                            </>
+                          )}
+                        </div>
+                        <div className="max-w-[85%] md:max-w-[78%] bg-[#1F3A2B] text-white px-5 py-3.5 rounded-2xl rounded-br-sm shadow-xs">
+                          <p className="text-[15px] leading-relaxed whitespace-pre-wrap break-words">{msg.text}</p>
+                          {msg.images && msg.images.length > 0 && (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {msg.images.map((img, i) => (
+                                <div key={i} className="rounded-lg overflow-hidden border border-white/20 max-w-[220px]">
+                                  <img src={img.preview} alt={`Uploaded crop photo ${i + 1}`} className="w-full h-auto block" referrerPolicy="no-referrer" />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const sev = getSeverityInfo(msg.text);
+
+                  return (
+                    <div
+                      key={msgKey}
+                      className="flex flex-col items-start gap-1.5"
+                    >
                         <div className="flex items-center gap-2 text-xs text-[#526058] px-1 tabular-nums">
                           <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#1F3A2B] text-emerald-300">
                             <Leaf className="w-3 h-3" />
@@ -2340,10 +2367,9 @@ export default function ChatInterface() {
                             </button>
                           </div>
                         </div>
-                      </motion.div>
+                      </div>
                     );
                   })}
-                </AnimatePresence>
               </div>
             )}
 
